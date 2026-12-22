@@ -1,0 +1,70 @@
+name: Build MiNavi iOS IPA
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-ipa:
+    name: Build Unsigned IPA for Sideloadly / AltStore
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen if needed
+        run: |
+          if ! command -v xcodegen &> /dev/null; then
+            brew install xcodegen
+          fi
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Build Release iOS App (No Signing Required)
+        run: |
+          xcodebuild clean build \
+            -project MiNavi.xcodeproj \
+            -scheme MiNavi \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            -derivedDataPath build \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Package Payload into MiNavi-iOS.ipa
+        run: |
+          rm -rf Payload MiNavi-iOS.ipa
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/MiNavi.app Payload/
+          zip -qry MiNavi-iOS.ipa Payload
+          ls -lh MiNavi-iOS.ipa
+
+      - name: Upload MiNavi-iOS.ipa Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MiNavi-iOS-IPA
+          path: MiNavi-iOS.ipa
+          retention-days: 30
+
+      - name: Publish MiNavi-iOS.ipa to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view v1.0.0 >/dev/null 2>&1; then
+            gh release upload v1.0.0 MiNavi-iOS.ipa --clobber
+          else
+            gh release create v1.0.0 MiNavi-iOS.ipa \
+              --title "MiNavi iOS v1.0.0 (iPhone + Xiaomi Mi Band 9)" \
+              --notes "File IPA cài đặt qua Sideloadly hoặc AltStore cho iPhone."
+          fi
