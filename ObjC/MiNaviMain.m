@@ -101,9 +101,49 @@ static NSString *MNExtractStreet(NSString *instruction) {
     return instruction.length > 0 ? instruction : @"Tiếp tục đi thẳng";
 }
 
+static NSString *MNShortenStreetForWrist(NSString *street) {
+    if (street.length == 0) return @"";
+    if ([street hasPrefix:@"Đường "]) {
+        return [NSString stringWithFormat:@"Đ. %@", [street substringFromIndex:6]];
+    }
+    if ([street hasPrefix:@"đường "]) {
+        return [NSString stringWithFormat:@"Đ. %@", [street substringFromIndex:6]];
+    }
+    return street;
+}
+
+static NSString *MNGiant3LineArrow(NSString *bandEmoji) {
+    if ([bandEmoji isEqualToString:@"⬅️"]) {
+        return @"　 ／\n◀━━━━\n　 ＼";
+    }
+    if ([bandEmoji isEqualToString:@"➡️"]) {
+        return @"　　 ＼\n━━━━▶\n　　 ／";
+    }
+    if ([bandEmoji isEqualToString:@"↖️"] || [bandEmoji isEqualToString:@"↙️"]) {
+        return @"◀━━┓\n　　┃";
+    }
+    if ([bandEmoji isEqualToString:@"↗️"] || [bandEmoji isEqualToString:@"↘️"]) {
+        return @"┏━━▶\n┃";
+    }
+    if ([bandEmoji isEqualToString:@"↩️"]) {
+        return @"┏━━┓\n▼　┃\n　　┃";
+    }
+    if ([bandEmoji isEqualToString:@"🔄"]) {
+        return @"┏━━▶\n◀━━┛";
+    }
+    if ([bandEmoji isEqualToString:@"🏁"]) {
+        return @"🏁  🏁  🏁";
+    }
+    return @"　 ▲\n　 ┃\n　 ┃";
+}
+
 // ============================================================================
-// Mi Band 9 ANCS Notification Manager & Vietnamese Voice Service
+// Mi Band 9 / Huawei Band 11 ANCS Notification Manager & Vietnamese Voice
 // ============================================================================
+// Arrow display styles:
+// 0 = Khổng lồ 3 dòng (Giant 3-Line GB2312 vector arrow — default!)
+// 1 = Cụm 3 mũi tên lớn (Triple bold emoji ⬅️⬅️⬅️ + ▶▶▶)
+// 2 = Tiêu chuẩn gọn (1 mũi tên)
 @interface MNNotificationManager : NSObject <UNUserNotificationCenterDelegate, AVSpeechSynthesizerDelegate>
 @property (nonatomic, assign) NSInteger slotToggle;
 @property (nonatomic, copy) NSString *lastSig;
@@ -144,23 +184,55 @@ static NSString *MNExtractStreet(NSString *instruction) {
                       completionHandler:^(BOOL granted, NSError *error) {}];
 }
 
+- (NSInteger)arrowStyle {
+    return [[NSUserDefaults standardUserDefaults] integerForKey:@"minavi.arrow_style"];
+}
+
+- (void)setArrowStyle:(NSInteger)style {
+    [[NSUserDefaults standardUserDefaults] setInteger:style forKey:@"minavi.arrow_style"];
+}
+
 - (void)pushStep:(MNNavStep *)step distance:(CLLocationDistance)dist summary:(NSString *)summary urgent:(BOOL)urgent force:(BOOL)force {
-    NSString *dText = MNFormatDistance(dist);
+    NSString *dText = [MNFormatDistance(dist) uppercaseString];
+    NSInteger style = [self arrowStyle];
+    NSString *shortStreet = MNShortenStreetForWrist(step.streetName.length > 0 ? step.streetName : step.instruction);
+
     NSString *title = nil;
+    NSMutableString *body = [NSMutableString string];
+
     if (step.isArrival) {
-        title = @"🏁 ĐÃ ĐẾN NƠI!";
-    } else if (urgent) {
-        title = [NSString stringWithFormat:@"%@ %@ (%@)", step.bandEmoji, step.shortAction.uppercaseString, dText];
+        title = @"🏁🏁  ĐÃ ĐẾN NƠI!";
+        [body appendString:shortStreet];
+    } else if (style == 0) {
+        // Kiểu 0 (Mặc định): Mũi tên Vector Khổng lồ 3 Dòng + Số mét to rõ trên Tiêu đề
+        title = urgent
+            ? [NSString stringWithFormat:@"%@%@ %@ • %@", step.bandEmoji, step.bandEmoji, dText, step.shortAction.uppercaseString]
+            : [NSString stringWithFormat:@"%@ %@ • %@", step.bandEmoji, dText, step.shortAction];
+        [body appendFormat:@"%@\n%@", MNGiant3LineArrow(step.bandEmoji), shortStreet];
+        if (!urgent && summary.length > 0) {
+            [body appendFormat:@"\n%@", summary];
+        }
+    } else if (style == 1) {
+        // Kiểu 1: Cụm 3 Mũi Tên Màu Đậm (⬅️⬅️⬅️ 40M)
+        title = [NSString stringWithFormat:@"%@%@%@  %@", step.bandEmoji, step.bandEmoji, step.bandEmoji, dText];
+        [body appendFormat:@"%@\n%@", step.shortAction.uppercaseString, shortStreet];
+        if (!urgent && summary.length > 0) {
+            [body appendFormat:@"\n%@", summary];
+        }
     } else {
-        title = [NSString stringWithFormat:@"%@ %@ • %@", step.bandEmoji, dText, step.shortAction];
+        // Kiểu 2: Gọn nhẹ tiêu chuẩn
+        if (urgent) {
+            title = [NSString stringWithFormat:@"%@ %@ (%@)", step.bandEmoji, step.shortAction.uppercaseString, dText];
+        } else {
+            title = [NSString stringWithFormat:@"%@ %@ • %@", step.bandEmoji, MNFormatDistance(dist), step.shortAction];
+        }
+        [body appendString:shortStreet];
+        if (summary.length > 0) {
+            [body appendFormat:@"\n%@", summary];
+        }
     }
 
-    NSMutableString *body = [NSMutableString stringWithString:(step.streetName.length > 0 ? step.streetName : step.instruction)];
-    if (summary.length > 0) {
-        [body appendFormat:@"\n%@", summary];
-    }
-
-    NSString *sig = [NSString stringWithFormat:@"%@|%@", title, step.streetName ?: @""];
+    NSString *sig = [NSString stringWithFormat:@"%ld|%@|%@", (long)style, title, shortStreet];
     if (!force && [sig isEqualToString:self.lastSig] && [[NSDate date] timeIntervalSinceDate:self.lastSentDate] < 8.0) {
         return;
     }
@@ -1483,19 +1555,41 @@ static NSString *MNExtractStreet(NSString *instruction) {
 }
 
 - (void)openMiBandHelp {
-    NSString *msg =
-        @"1️⃣ Mở app Mi Fitness trên iPhone → Thiết bị → Thông báo và cuộc gọi → Thông báo ứng dụng → BẬT mục 'Khác (Other)'.\n\n"
-        @"2️⃣ Trong Cài đặt iPhone → MiNavi → Vị trí → chọn 'Luôn luôn' để tắt màn hình bỏ túi vẫn báo rẽ.\n\n"
-        @"3️⃣ Nhận từ Google Maps: Trong Google Maps bấm 'Chia sẻ chỉ đường' → chạm biểu tượng 'MiNavi Chỉ đường'!";
+    NSInteger curStyle = [[NSUserDefaults standardUserDefaults] integerForKey:@"minavi.arrow_style"];
+    NSArray<NSString *> *styleNames = @[@"Khổng lồ 3 dòng (To nhất)", @"Cụm 3 mũi tên màu (⬅️⬅️⬅️)", @"Tiêu chuẩn gọn"];
+    NSString *curStyleName = styleNames[(curStyle >= 0 && curStyle < 3) ? curStyle : 0];
 
-    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"Kết nối Xiaomi Mi Band 9"
+    NSString *msg = [NSString stringWithFormat:
+        @"Kiểu mũi tên hiện tại: %@\n\n"
+        @"1️⃣ Mở Mi Fitness (hoặc Huawei Health) → Thiết bị → Thông báo ứng dụng → BẬT mục 'Khác (Other)'.\n"
+        @"2️⃣ Cài đặt iPhone → MiNavi → Vị trí → chọn 'Luôn luôn'.\n"
+        @"3️⃣ Trong Google Maps bấm 'Chia sẻ chỉ đường' → chạm 'MiNavi Chỉ đường'!", curStyleName];
+
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"Thiết lập Đồng hồ & Cỡ mũi tên"
                                                                 message:msg
                                                          preferredStyle:UIAlertControllerStyleActionSheet];
-    [ac addAction:[UIAlertAction actionWithTitle:@"🔔 Rung thử chỉ đường lên Mi Band 9 (sau 2 giây)" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+    [ac addAction:[UIAlertAction actionWithTitle:@"🔔 Rung thử mũi tên lên đồng hồ (sau 2 giây)" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
         [[MNNotificationManager shared] requestPermission];
-        [[MNNotificationManager shared] pushRawTitle:@"⬅️ 50m • Rẽ trái"
-                                                body:@"Vào đường Lê Lợi\nCòn 1.8 km • 5 phút (Kết nối Mi Band 9 thành công!)"
-                                               delay:2.0];
+        NSInteger st = [[NSUserDefaults standardUserDefaults] integerForKey:@"minavi.arrow_style"];
+        NSString *t = @"⬅️⬅️ 40M • RẼ TRÁI";
+        NSString *b = @"　 ／\n◀━━━━\n　 ＼\nĐ. Lê Lợi";
+        if (st == 1) {
+            t = @"⬅️⬅️⬅️  40M";
+            b = @"RẼ TRÁI NGAY\nĐ. Lê Lợi\nCòn 1.8 km • 5 phút";
+        } else if (st == 2) {
+            t = @"⬅️ RẼ TRÁI (40M)";
+            b = @"Đ. Lê Lợi\nCòn 1.8 km • 5 phút";
+        }
+        [[MNNotificationManager shared] pushRawTitle:t body:b delay:2.0];
+    }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"⬆️ Kiểu 1: Mũi tên Khổng lồ 3 dòng (Khuyên dùng)" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        [[NSUserDefaults standardUserDefaults] setInteger:0 forKey:@"minavi.arrow_style"];
+    }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"⬅️⬅️⬅️ Kiểu 2: Cụm 3 mũi tên màu đậm" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        [[NSUserDefaults standardUserDefaults] setInteger:1 forKey:@"minavi.arrow_style"];
+    }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"⬅️ Kiểu 3: Gọn nhẹ tiêu chuẩn" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        [[NSUserDefaults standardUserDefaults] setInteger:2 forKey:@"minavi.arrow_style"];
     }]];
     [ac addAction:[UIAlertAction actionWithTitle:@"⚙️ Mở Cài đặt quyền iPhone" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
         NSURL *u = [NSURL URLWithString:UIApplicationOpenSettingsURLString];
