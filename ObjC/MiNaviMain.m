@@ -94,7 +94,7 @@ static NSString *MNExtractStreet(NSString *instruction) {
     for (NSString *sep in seps) {
         NSRange r = [instruction rangeOfString:sep options:NSCaseInsensitiveSearch];
         if (r.location != NSNotFound) {
-            NSString *tail = [[instruction substringFromIndex:NSMaxRange(r)] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlinesCharacterSet]];
+            NSString *tail = [[instruction substringFromIndex:NSMaxRange(r)] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
             if (tail.length > 0) return tail;
         }
     }
@@ -274,7 +274,7 @@ static NSString *MNExtractStreet(NSString *instruction) {
     NSArray<NSString *> *lines = [text componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]];
     NSMutableArray<NSString *> *cleanLines = [NSMutableArray array];
     for (NSString *l in lines) {
-        NSString *t = [l stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlinesCharacterSet]];
+        NSString *t = [l stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
         if (t.length > 0) [cleanLines addObject:t];
     }
     if (cleanLines.count >= 2) {
@@ -289,7 +289,7 @@ static NSString *MNExtractStreet(NSString *instruction) {
 
 + (NSString *)cleanTitle:(NSString *)raw {
     NSString *s = [[raw stringByReplacingOccurrencesOfString:@"+" withString:@" "] stringByRemovingPercentEncoding] ?: raw;
-    s = [s stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlinesCharacterSet]];
+    s = [s stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     NSArray<NSString *> *parts = [s componentsSeparatedByString:@","];
     if (parts.count >= 3) {
         return [[NSString stringWithFormat:@"%@,%@", parts[0], parts[1]] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
@@ -306,7 +306,7 @@ static NSString *MNExtractStreet(NSString *instruction) {
     NSArray<NSString *> *segs = [tail componentsSeparatedByString:@"/"];
     NSMutableArray<NSString *> *wps = [NSMutableArray array];
     for (NSString *seg in segs) {
-        NSString *t = [seg stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlinesCharacterSet]];
+        NSString *t = [seg stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
         if (t.length == 0) continue;
         if ([t hasPrefix:@"@"] || [t.lowercaseString hasPrefix:@"data="] || [t.lowercaseString isEqualToString:@"am=t"]) break;
         NSString *dec = [[t stringByReplacingOccurrencesOfString:@"+" withString:@" "] stringByRemovingPercentEncoding] ?: t;
@@ -428,7 +428,7 @@ static NSString *MNExtractStreet(NSString *instruction) {
          nearCenter:(CLLocationCoordinate2D)center
           hasCenter:(BOOL)hasCenter
          completion:(void (^)(NSString *, CLLocationCoordinate2D, NSNumber *, NSError *))completion {
-    NSString *trimmed = [rawText stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlinesCharacterSet]];
+    NSString *trimmed = [rawText stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (trimmed.length == 0) {
         NSError *e = [NSError errorWithDomain:@"MiNavi" code:400 userInfo:@{NSLocalizedDescriptionKey: @"Nội dung tìm kiếm trống."}];
         completion(nil, kCLLocationCoordinate2DInvalid, nil, e);
@@ -1021,7 +1021,7 @@ static NSString *MNExtractStreet(NSString *instruction) {
 // Search, Paste & Google Maps Share Handling
 // ============================================================================
 - (void)onSearchTextChanged {
-    NSString *q = [self.searchField.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlinesCharacterSet]];
+    NSString *q = [self.searchField.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (q.length == 0) {
         self.suggestions = @[];
         self.suggestTable.hidden = YES;

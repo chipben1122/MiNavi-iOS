@@ -30,7 +30,7 @@
     NSString *textType = UTTypePlainText.identifier;
 
     for (NSExtensionItem *item in items) {
-        NSString *content = [item.attributedContentText.string stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlinesCharacterSet]];
+        NSString *content = [item.attributedContentText.string stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
         if (content.length > 0) {
             [lock lock];
             [parts addObject:content];
@@ -74,7 +74,7 @@
     dispatch_group_notify(group, dispatch_get_main_queue(), ^{
         NSMutableOrderedSet<NSString *> *unique = [NSMutableOrderedSet orderedSet];
         for (NSString *p in parts) {
-            NSString *t = [p stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlinesCharacterSet]];
+            NSString *t = [p stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
             if (t.length > 0) [unique addObject:t];
         }
         NSString *combined = [[unique array] componentsJoinedByString:@"\n"];
