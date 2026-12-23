@@ -36,7 +36,7 @@ jobs:
 
           # 1. Compile Main App (MiNavi ARM64 Mach-O)
           $BIN/clang \
-            -target arm64-apple-ios15.0 \
+            -target arm64-apple-ios16.0 \
             -isysroot "$SDK" \
             -fobjc-arc \
             -O2 \
@@ -53,7 +53,7 @@ jobs:
 
           # 2. Compile Google Maps Share Extension (MiNaviShareExtension ARM64 Mach-O)
           $BIN/clang \
-            -target arm64-apple-ios15.0 \
+            -target arm64-apple-ios16.0 \
             -isysroot "$SDK" \
             -fobjc-arc \
             -fapplication-extension \
@@ -118,7 +118,7 @@ jobs:
               "CURRENT_PROJECT_VERSION": "1",
           })
           main_pl.pop("UIApplicationSceneManifest", None)
-          main_pl["MinimumOSVersion"] = "15.0"
+          main_pl["MinimumOSVersion"] = "16.0"
           main_pl["CFBundleSupportedPlatforms"] = ["iPhoneOS"]
           main_pl["UIDeviceFamily"] = [1, 2]
           main_pl["DTPlatformName"] = "iphoneos"
@@ -145,7 +145,7 @@ jobs:
               "CURRENT_PROJECT_VERSION": "1",
           })
           ext_pl["NSExtension"]["NSExtensionPrincipalClass"] = "ShareViewController"
-          ext_pl["MinimumOSVersion"] = "15.0"
+          ext_pl["MinimumOSVersion"] = "16.0"
           ext_pl["CFBundleSupportedPlatforms"] = ["iPhoneOS"]
           ext_pl["UIDeviceFamily"] = [1, 2]
           ext_pl["DTPlatformName"] = "iphoneos"
