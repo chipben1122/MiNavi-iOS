@@ -9,62 +9,166 @@ permissions:
   contents: write
 
 jobs:
-  build-ipa:
-    name: Build Unsigned IPA for Sideloadly / AltStore
-    runs-on: macos-latest
+  build-ios-ipa:
+    name: Build Native ARM64 iOS IPA (Ubuntu 24.04 + Apple iPhoneOS 16.5 SDK)
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install XcodeGen if needed
+      - name: Install Apple iOS Cross-Toolchain & iPhoneOS 16.5 SDK
         run: |
-          if ! command -v xcodegen &> /dev/null; then
-            brew install xcodegen
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3-pil zip
+          export THEOS=$HOME/theos
+          CI=1 bash -c "$(curl -fsSL https://raw.githubusercontent.com/theos/theos/master/bin/install-theos)"
+
+      - name: Compile Native ARM64 iOS App & Google Maps Share Extension
+        run: |
+          export THEOS=$HOME/theos
+          BIN=$THEOS/toolchain/linux/iphone/bin
+          SDK=$(ls -d $THEOS/sdks/iPhoneOS*.sdk | sort -V | tail -n 1)
+          echo "Using iOS SDK: $SDK"
+
+          rm -rf Payload MiNavi-iOS.ipa
+          mkdir -p Payload/MiNavi.app/PlugIns/MiNaviShareExtension.appex
+
+          # 1. Compile Main App (MiNavi ARM64 Mach-O)
+          $BIN/clang \
+            -target arm64-apple-ios15.0 \
+            -isysroot "$SDK" \
+            -fobjc-arc \
+            -O2 \
+            -Wl,-dead_strip \
+            -framework Foundation \
+            -framework UIKit \
+            -framework CoreGraphics \
+            -framework MapKit \
+            -framework CoreLocation \
+            -framework UserNotifications \
+            -framework AVFoundation \
+            ObjC/MiNaviMain.m \
+            -o Payload/MiNavi.app/MiNavi
+
+          # 2. Compile Google Maps Share Extension (MiNaviShareExtension ARM64 Mach-O)
+          $BIN/clang \
+            -target arm64-apple-ios15.0 \
+            -isysroot "$SDK" \
+            -fobjc-arc \
+            -fapplication-extension \
+            -O2 \
+            -Wl,-e,_NSExtensionMain \
+            -Wl,-dead_strip \
+            -framework Foundation \
+            -framework UIKit \
+            -framework UniformTypeIdentifiers \
+            ObjC/MiNaviShareExt.m \
+            -o Payload/MiNavi.app/PlugIns/MiNaviShareExtension.appex/MiNaviShareExtension
+
+          chmod +x Payload/MiNavi.app/MiNavi
+          chmod +x Payload/MiNavi.app/PlugIns/MiNaviShareExtension.appex/MiNaviShareExtension
+
+          # Ad-hoc pseudo-sign Mach-O binaries for Sideloadly / AltStore
+          if [ -x "$BIN/ldid" ]; then
+            $BIN/ldid -S Payload/MiNavi.app/MiNavi
+            $BIN/ldid -S Payload/MiNavi.app/PlugIns/MiNaviShareExtension.appex/MiNaviShareExtension
+          elif command -v ldid >/dev/null 2>&1; then
+            ldid -S Payload/MiNavi.app/MiNavi
+            ldid -S Payload/MiNavi.app/PlugIns/MiNaviShareExtension.appex/MiNaviShareExtension
           fi
 
-      - name: Generate Xcode project
-        run: xcodegen generate
+          file Payload/MiNavi.app/MiNavi
+          file Payload/MiNavi.app/PlugIns/MiNaviShareExtension.appex/MiNaviShareExtension
 
-      - name: Show Xcode version
-        run: xcodebuild -version
-
-      - name: Build Release iOS App (No Signing Required)
+      - name: Assemble Bundle Icons & Info.plist Metadata
         run: |
-          xcodebuild clean build \
-            -project MiNavi.xcodeproj \
-            -scheme MiNavi \
-            -configuration Release \
-            -sdk iphoneos \
-            -destination "generic/platform=iOS" \
-            -derivedDataPath build \
-            CODE_SIGN_IDENTITY="" \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGNING_ALLOWED=NO
+          python3 - << 'PYEOF'
+          import os, plistlib
+          from PIL import Image
 
-      - name: Package Payload into MiNavi-iOS.ipa
-        run: |
-          rm -rf Payload MiNavi-iOS.ipa
-          mkdir -p Payload
-          cp -R build/Build/Products/Release-iphoneos/MiNavi.app Payload/
-          zip -qry MiNavi-iOS.ipa Payload
-          ls -lh MiNavi-iOS.ipa
+          src_icon = "MiNavi/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
+          im = Image.open(src_icon).convert("RGB")
+          for name, px in [
+              ("AppIcon60x60@2x.png", 120),
+              ("AppIcon60x60@3x.png", 180),
+              ("AppIcon76x76@2x.png", 152),
+          ]:
+              im.resize((px, px), Image.LANCZOS).save(os.path.join("Payload/MiNavi.app", name), "PNG")
+              im.resize((px, px), Image.LANCZOS).save(os.path.join("Payload/MiNavi.app/PlugIns/MiNaviShareExtension.appex", name), "PNG")
 
-      - name: Upload MiNavi-iOS.ipa Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: MiNavi-iOS-IPA
-          path: MiNavi-iOS.ipa
-          retention-days: 30
+          def expand_vars(obj, mapping):
+              if isinstance(obj, str):
+                  for k, v in mapping.items():
+                      obj = obj.replace(f"$({k})", v)
+                  return obj
+              if isinstance(obj, list):
+                  return [expand_vars(x, mapping) for x in obj]
+              if isinstance(obj, dict):
+                  return {k: expand_vars(v, mapping) for k, v in obj.items()}
+              return obj
 
-      - name: Publish MiNavi-iOS.ipa to GitHub Release
+          with open("MiNavi/Info.plist", "rb") as f:
+              main_pl = plistlib.load(f)
+          main_pl = expand_vars(main_pl, {
+              "EXECUTABLE_NAME": "MiNavi",
+              "PRODUCT_BUNDLE_IDENTIFIER": "com.seaf.minavi",
+              "PRODUCT_NAME": "MiNavi",
+              "MARKETING_VERSION": "1.0.0",
+              "CURRENT_PROJECT_VERSION": "1",
+          })
+          main_pl.pop("UIApplicationSceneManifest", None)
+          main_pl["MinimumOSVersion"] = "15.0"
+          main_pl["CFBundleSupportedPlatforms"] = ["iPhoneOS"]
+          main_pl["UIDeviceFamily"] = [1, 2]
+          main_pl["DTPlatformName"] = "iphoneos"
+          main_pl["DTSDKName"] = "iphoneos16.5"
+          main_pl["CFBundleIcons"] = {
+              "CFBundlePrimaryIcon": {
+                  "CFBundleIconFiles": ["AppIcon60x60", "AppIcon76x76"],
+                  "CFBundleIconName": "AppIcon",
+              }
+          }
+          with open("Payload/MiNavi.app/Info.plist", "wb") as f:
+              plistlib.dump(main_pl, f)
+
+          with open("Payload/MiNavi.app/PkgInfo", "wb") as f:
+              f.write(b"APPL????")
+
+          with open("MiNaviShareExtension/Info.plist", "rb") as f:
+              ext_pl = plistlib.load(f)
+          ext_pl = expand_vars(ext_pl, {
+              "EXECUTABLE_NAME": "MiNaviShareExtension",
+              "PRODUCT_BUNDLE_IDENTIFIER": "com.seaf.minavi.ShareExtension",
+              "PRODUCT_NAME": "MiNaviShareExtension",
+              "MARKETING_VERSION": "1.0.0",
+              "CURRENT_PROJECT_VERSION": "1",
+          })
+          ext_pl["NSExtension"]["NSExtensionPrincipalClass"] = "ShareViewController"
+          ext_pl["MinimumOSVersion"] = "15.0"
+          ext_pl["CFBundleSupportedPlatforms"] = ["iPhoneOS"]
+          ext_pl["UIDeviceFamily"] = [1, 2]
+          ext_pl["DTPlatformName"] = "iphoneos"
+          ext_pl["DTSDKName"] = "iphoneos16.5"
+          ext_pl["CFBundleIcons"] = {
+              "CFBundlePrimaryIcon": {
+                  "CFBundleIconFiles": ["AppIcon60x60"],
+              }
+          }
+          with open("Payload/MiNavi.app/PlugIns/MiNaviShareExtension.appex/Info.plist", "wb") as f:
+              plistlib.dump(ext_pl, f)
+          PYEOF
+
+      - name: Package MiNavi-iOS.ipa & Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          zip -qry MiNavi-iOS.ipa Payload
+          ls -lh MiNavi-iOS.ipa
           if gh release view v1.0.0 >/dev/null 2>&1; then
             gh release upload v1.0.0 MiNavi-iOS.ipa --clobber
           else
             gh release create v1.0.0 MiNavi-iOS.ipa \
-              --title "MiNavi iOS v1.0.0 (iPhone + Xiaomi Mi Band 9)" \
-              --notes "File IPA cài đặt qua Sideloadly hoặc AltStore cho iPhone."
+              --title "MiNavi iOS v1.0.0 (iPhone + Xiaomi Mi Band 9 + Google Maps Share)" \
+              --notes "File IPA hoan chinh (ARM64 iOS 15/16/17/18+) san sang cai vao iPhone qua Sideloadly hoac AltStore."
           fi
