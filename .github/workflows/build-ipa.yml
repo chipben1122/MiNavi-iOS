@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   build-ios-ipa:
-    name: Build Native ARM64 iOS IPA (Ubuntu 24.04 + Apple iPhoneOS 16.5 SDK)
+    name: Build Native ARM64 iOS IPA v2.0.0 (Ubuntu 24.04 + Apple iPhoneOS 16.5 SDK)
     runs-on: ubuntu-24.04
 
     steps:
@@ -24,7 +24,7 @@ jobs:
           export THEOS=$HOME/theos
           CI=1 bash -c "$(curl -fsSL https://raw.githubusercontent.com/theos/theos/master/bin/install-theos)"
 
-      - name: Compile Native ARM64 iOS App & Google Maps Share Extension
+      - name: Compile Native ARM64 iOS App v2.0.0 & Google Maps Share Extension
         run: |
           export THEOS=$HOME/theos
           BIN=$THEOS/toolchain/linux/iphone/bin
@@ -34,11 +34,12 @@ jobs:
           rm -rf Payload MiNavi-iOS.ipa
           mkdir -p Payload/MiNavi.app/PlugIns/MiNaviShareExtension.appex
 
-          # 1. Compile Main App (MiNavi ARM64 Mach-O)
+          # 1. Compile Main App v2.0.0 (MiNavi ARM64 Mach-O)
           $BIN/clang \
             -target arm64-apple-ios16.0 \
             -isysroot "$SDK" \
             -fobjc-arc \
+            -IObjC \
             -O2 \
             -Wl,-dead_strip \
             -framework Foundation \
@@ -48,6 +49,9 @@ jobs:
             -framework CoreLocation \
             -framework UserNotifications \
             -framework AVFoundation \
+            ObjC/MNSettings.m \
+            ObjC/MNRouting.m \
+            ObjC/MNSettingsVC.m \
             ObjC/MiNaviMain.m \
             -o Payload/MiNavi.app/MiNavi
 
@@ -114,8 +118,8 @@ jobs:
               "EXECUTABLE_NAME": "MiNavi",
               "PRODUCT_BUNDLE_IDENTIFIER": "com.seaf.minavi",
               "PRODUCT_NAME": "MiNavi",
-              "MARKETING_VERSION": "1.0.0",
-              "CURRENT_PROJECT_VERSION": "1",
+              "MARKETING_VERSION": "2.0.0",
+              "CURRENT_PROJECT_VERSION": "2",
           })
           main_pl.pop("UIApplicationSceneManifest", None)
           main_pl["MinimumOSVersion"] = "16.0"
@@ -141,8 +145,8 @@ jobs:
               "EXECUTABLE_NAME": "MiNaviShareExtension",
               "PRODUCT_BUNDLE_IDENTIFIER": "com.seaf.minavi.ShareExtension",
               "PRODUCT_NAME": "MiNaviShareExtension",
-              "MARKETING_VERSION": "1.0.0",
-              "CURRENT_PROJECT_VERSION": "1",
+              "MARKETING_VERSION": "2.0.0",
+              "CURRENT_PROJECT_VERSION": "2",
           })
           ext_pl["NSExtension"]["NSExtensionPrincipalClass"] = "ShareViewController"
           ext_pl["MinimumOSVersion"] = "16.0"
@@ -159,16 +163,16 @@ jobs:
               plistlib.dump(ext_pl, f)
           PYEOF
 
-      - name: Package MiNavi-iOS.ipa & Publish GitHub Release
+      - name: Package MiNavi-iOS.ipa & Publish GitHub Release v2.0.0
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           zip -qry MiNavi-iOS.ipa Payload
           ls -lh MiNavi-iOS.ipa
-          if gh release view v1.0.0 >/dev/null 2>&1; then
-            gh release upload v1.0.0 MiNavi-iOS.ipa --clobber
+          if gh release view v2.0.0 >/dev/null 2>&1; then
+            gh release upload v2.0.0 MiNavi-iOS.ipa --clobber
           else
-            gh release create v1.0.0 MiNavi-iOS.ipa \
-              --title "MiNavi iOS v1.0.0 (iPhone + Xiaomi Mi Band 9 + Google Maps Share)" \
-              --notes "File IPA hoan chinh (ARM64 iOS 15/16/17/18+) san sang cai vao iPhone qua Sideloadly hoac AltStore."
+            gh release create v2.0.0 MiNavi-iOS.ipa \
+              --title "MiNavi iOS v2.0.0 (Google Sync + 5 Watch Styles + Custom Distance Alerts)" \
+              --notes "Nang cap v2.0.0: Sua dut diem lech nhip nga re & do khoang cach thuc doc Polyline, ho tro Google Routes TWO_WHEELER / OSRM / Apple Maps, 5 kieu hien thi dong ho, 3 che do man hinh iPhone, chon nhieu moc bao re (500m/300m/200m/100m/50m/30m)."
           fi

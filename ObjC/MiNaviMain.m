@@ -1,556 +1,29 @@
-// MiNavi - Native ARM64 iOS Navigation App for iPhone + Xiaomi Smart Band 9 (Mi Band 9)
-// Supports:
-// 1. Turn-by-turn directions synced to Mi Band 9 via Bluetooth ANCS (works when screen is locked!)
-// 2. Receiving "Chia se chi duong" / "Chia se dia diem" directly from Google Maps Share Sheet
-// 3. Motorbike mode avoiding car-only expressways (Cao toc / CT) in Vietnam
-// 4. Vietnamese voice guidance (vi-VN), Saved 1-tap places, Paste Zalo/Maps link, Sofa Simulator
+// MiNavi v2.0 - Native ARM64 iOS Navigation App for iPhone + Xiaomi Mi Band 9 / Huawei Band 11
+// v2.0 Upgrades:
+// - Fixed off-by-one maneuver alignment & exact road-following Polyline distance
+// - Wait for real GPS fix before calculating shared Google Maps routes (zero fake default origin!)
+// - Auto-Reroute when off-route > 55m + Multi-engine routing (Google Routes TWO_WHEELER / OSRM / Apple)
+// - 5 Watch Display Styles + 3 iPhone HUD Modes (Map Auto, Map Dark, Simple Big-Text HUD)
+// - Multi-select distance alert milestones (500m / 300m / 200m / 100m / 50m / 30m) + Full Settings Screen
 
 #import <UIKit/UIKit.h>
 #import <MapKit/MapKit.h>
 #import <CoreLocation/CoreLocation.h>
-#import <UserNotifications/UserNotifications.h>
-#import <AVFoundation/AVFoundation.h>
+#import "MNSettings.h"
+#import "MNRouting.h"
+#import "MNSettingsVC.h"
 
-typedef NS_ENUM(NSInteger, MNTransportMode) {
-    MNTransportMotorbike = 0,
-    MNTransportCar = 1,
-    MNTransportWalking = 2
-};
-
-// ============================================================================
-// Models & Helpers
-// ============================================================================
-@interface MNNavStep : NSObject
-@property (nonatomic, copy) NSString *instruction;
-@property (nonatomic, copy) NSString *streetName;
-@property (nonatomic, copy) NSString *bandEmoji;
-@property (nonatomic, copy) NSString *sfSymbol;
-@property (nonatomic, copy) NSString *shortAction;
-@property (nonatomic, assign) CLLocationDistance distance;
-@property (nonatomic, assign) CLLocationCoordinate2D targetCoord;
-@property (nonatomic, assign) BOOL isArrival;
-@end
-
-@implementation MNNavStep
-@end
-
-static NSString *MNFormatDistance(CLLocationDistance meters) {
-    if (meters < 15.0) return @"Ngay đây";
-    if (meters < 1000.0) {
-        NSInteger r = (NSInteger)(round(meters / 10.0) * 10.0);
-        if (r < 10) r = 10;
-        return [NSString stringWithFormat:@"%ldm", (long)r];
-    }
-    double km = meters / 1000.0;
-    if (km < 10.0) return [NSString stringWithFormat:@"%.1f km", km];
-    return [NSString stringWithFormat:@"%.0f km", km];
-}
-
-static NSString *MNFormatETA(NSTimeInterval seconds) {
-    NSInteger mins = MAX(1, (NSInteger)round(seconds / 60.0));
-    if (mins < 60) return [NSString stringWithFormat:@"%ld phút", (long)mins];
-    NSInteger h = mins / 60;
-    NSInteger m = mins % 60;
-    return m > 0 ? [NSString stringWithFormat:@"%ldg %ldp", (long)h, (long)m]
-                 : [NSString stringWithFormat:@"%ld giờ", (long)h];
-}
-
-static void MNParseManeuver(NSString *instruction, BOOL isLast, NSString **outEmoji, NSString **outSymbol, NSString **outAction, BOOL *outArrive) {
-    NSString *s = instruction.lowercaseString ?: @"";
-    *outArrive = NO;
-    if (isLast && ([s containsString:@"đích"] || [s containsString:@"đến"] || [s containsString:@"destination"] || [s containsString:@"arrive"])) {
-        *outEmoji = @"🏁"; *outSymbol = @"flag.checkered"; *outAction = @"Đến nơi"; *outArrive = YES;
-        return;
-    }
-    if ([s containsString:@"quay đầu"] || [s containsString:@"u-turn"] || [s containsString:@"uturn"]) {
-        *outEmoji = @"↩️"; *outSymbol = @"arrow.uturn.down"; *outAction = @"Quay đầu"; return;
-    }
-    if ([s containsString:@"vòng xuyến"] || [s containsString:@"bùng binh"] || [s containsString:@"roundabout"]) {
-        *outEmoji = @"🔄"; *outSymbol = @"arrow.triangle.2.circlepath"; *outAction = @"Vào vòng xuyến"; return;
-    }
-    if ([s containsString:@"ngoặt gấp sang trái"] || [s containsString:@"sharp left"]) {
-        *outEmoji = @"↙️"; *outSymbol = @"arrow.down.left"; *outAction = @"Ngoặt trái"; return;
-    }
-    if ([s containsString:@"ngoặt gấp sang phải"] || [s containsString:@"sharp right"]) {
-        *outEmoji = @"↘️"; *outSymbol = @"arrow.down.right"; *outAction = @"Ngoặt phải"; return;
-    }
-    if ([s containsString:@"chếch sang trái"] || [s containsString:@"nhẹ sang trái"] || [s containsString:@"slight left"] || [s containsString:@"keep left"] || [s containsString:@"phía bên trái"]) {
-        *outEmoji = @"↖️"; *outSymbol = @"arrow.up.left"; *outAction = @"Chếch trái"; return;
-    }
-    if ([s containsString:@"chếch sang phải"] || [s containsString:@"nhẹ sang phải"] || [s containsString:@"slight right"] || [s containsString:@"keep right"] || [s containsString:@"phía bên phải"]) {
-        *outEmoji = @"↗️"; *outSymbol = @"arrow.up.right"; *outAction = @"Chếch phải"; return;
-    }
-    if ([s containsString:@"rẽ trái"] || [s containsString:@"sang trái"] || [s containsString:@"turn left"]) {
-        *outEmoji = @"⬅️"; *outSymbol = @"arrow.turn.up.left"; *outAction = @"Rẽ trái"; return;
-    }
-    if ([s containsString:@"rẽ phải"] || [s containsString:@"sang phải"] || [s containsString:@"turn right"]) {
-        *outEmoji = @"➡️"; *outSymbol = @"arrow.turn.up.right"; *outAction = @"Rẽ phải"; return;
-    }
-    *outEmoji = @"⬆️"; *outSymbol = @"arrow.up"; *outAction = @"Đi thẳng";
-}
-
-static NSString *MNExtractStreet(NSString *instruction) {
-    NSArray<NSString *> *seps = @[@" vào ", @" sang ", @" trên ", @" hướng về ", @" onto ", @" toward ", @" on "];
-    for (NSString *sep in seps) {
-        NSRange r = [instruction rangeOfString:sep options:NSCaseInsensitiveSearch];
-        if (r.location != NSNotFound) {
-            NSString *tail = [[instruction substringFromIndex:NSMaxRange(r)] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-            if (tail.length > 0) return tail;
-        }
-    }
-    return instruction.length > 0 ? instruction : @"Tiếp tục đi thẳng";
-}
-
-static NSString *MNShortenStreetForWrist(NSString *street) {
-    if (street.length == 0) return @"";
-    if ([street hasPrefix:@"Đường "]) {
-        return [NSString stringWithFormat:@"Đ. %@", [street substringFromIndex:6]];
-    }
-    if ([street hasPrefix:@"đường "]) {
-        return [NSString stringWithFormat:@"Đ. %@", [street substringFromIndex:6]];
-    }
-    return street;
-}
-
-static NSString *MNGiant3LineArrow(NSString *bandEmoji) {
-    if ([bandEmoji isEqualToString:@"⬅️"]) {
-        return @"　 ／\n◀━━━━\n　 ＼";
-    }
-    if ([bandEmoji isEqualToString:@"➡️"]) {
-        return @"　　 ＼\n━━━━▶\n　　 ／";
-    }
-    if ([bandEmoji isEqualToString:@"↖️"] || [bandEmoji isEqualToString:@"↙️"]) {
-        return @"◀━━┓\n　　┃";
-    }
-    if ([bandEmoji isEqualToString:@"↗️"] || [bandEmoji isEqualToString:@"↘️"]) {
-        return @"┏━━▶\n┃";
-    }
-    if ([bandEmoji isEqualToString:@"↩️"]) {
-        return @"┏━━┓\n▼　┃\n　　┃";
-    }
-    if ([bandEmoji isEqualToString:@"🔄"]) {
-        return @"┏━━▶\n◀━━┛";
-    }
-    if ([bandEmoji isEqualToString:@"🏁"]) {
-        return @"🏁  🏁  🏁";
-    }
-    return @"　 ▲\n　 ┃\n　 ┃";
-}
-
-// ============================================================================
-// Mi Band 9 / Huawei Band 11 ANCS Notification Manager & Vietnamese Voice
-// ============================================================================
-// Arrow display styles:
-// 0 = Khổng lồ 3 dòng (Giant 3-Line GB2312 vector arrow — default!)
-// 1 = Cụm 3 mũi tên lớn (Triple bold emoji ⬅️⬅️⬅️ + ▶▶▶)
-// 2 = Tiêu chuẩn gọn (1 mũi tên)
-@interface MNNotificationManager : NSObject <UNUserNotificationCenterDelegate, AVSpeechSynthesizerDelegate>
-@property (nonatomic, assign) NSInteger slotToggle;
-@property (nonatomic, copy) NSString *lastSig;
-@property (nonatomic, strong) NSDate *lastSentDate;
-@property (nonatomic, strong) AVSpeechSynthesizer *synth;
-@property (nonatomic, assign) BOOL voiceMuted;
-+ (instancetype)shared;
-- (void)requestPermission;
-- (void)pushStep:(MNNavStep *)step distance:(CLLocationDistance)dist summary:(NSString *)summary urgent:(BOOL)urgent force:(BOOL)force;
-- (void)pushRawTitle:(NSString *)title body:(NSString *)body delay:(NSTimeInterval)delay;
-- (void)clearAlerts;
-- (void)speak:(NSString *)text;
-- (void)stopSpeaking;
-@end
-
-@implementation MNNotificationManager
-
-+ (instancetype)shared {
-    static MNNotificationManager *inst = nil;
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{ inst = [[MNNotificationManager alloc] init]; });
-    return inst;
-}
-
-- (instancetype)init {
-    if ((self = [super init])) {
-        [UNUserNotificationCenter currentNotificationCenter].delegate = self;
-        _synth = [[AVSpeechSynthesizer alloc] init];
-        _synth.delegate = self;
-        _lastSentDate = [NSDate distantPast];
-    }
-    return self;
-}
-
-- (void)requestPermission {
-    [[UNUserNotificationCenter currentNotificationCenter]
-        requestAuthorizationWithOptions:(UNAuthorizationOptionAlert | UNAuthorizationOptionSound | UNAuthorizationOptionBadge)
-                      completionHandler:^(BOOL granted, NSError *error) {}];
-}
-
-- (NSInteger)arrowStyle {
-    return [[NSUserDefaults standardUserDefaults] integerForKey:@"minavi.arrow_style"];
-}
-
-- (void)setArrowStyle:(NSInteger)style {
-    [[NSUserDefaults standardUserDefaults] setInteger:style forKey:@"minavi.arrow_style"];
-}
-
-- (void)pushStep:(MNNavStep *)step distance:(CLLocationDistance)dist summary:(NSString *)summary urgent:(BOOL)urgent force:(BOOL)force {
-    NSString *dText = [MNFormatDistance(dist) uppercaseString];
-    NSInteger style = [self arrowStyle];
-    NSString *shortStreet = MNShortenStreetForWrist(step.streetName.length > 0 ? step.streetName : step.instruction);
-
-    NSString *title = nil;
-    NSMutableString *body = [NSMutableString string];
-
-    if (step.isArrival) {
-        title = @"🏁🏁  ĐÃ ĐẾN NƠI!";
-        [body appendString:shortStreet];
-    } else if (style == 0) {
-        // Kiểu 0 (Mặc định): Mũi tên Vector Khổng lồ 3 Dòng + Số mét to rõ trên Tiêu đề
-        title = urgent
-            ? [NSString stringWithFormat:@"%@%@ %@ • %@", step.bandEmoji, step.bandEmoji, dText, step.shortAction.uppercaseString]
-            : [NSString stringWithFormat:@"%@ %@ • %@", step.bandEmoji, dText, step.shortAction];
-        [body appendFormat:@"%@\n%@", MNGiant3LineArrow(step.bandEmoji), shortStreet];
-        if (!urgent && summary.length > 0) {
-            [body appendFormat:@"\n%@", summary];
-        }
-    } else if (style == 1) {
-        // Kiểu 1: Cụm 3 Mũi Tên Màu Đậm (⬅️⬅️⬅️ 40M)
-        title = [NSString stringWithFormat:@"%@%@%@  %@", step.bandEmoji, step.bandEmoji, step.bandEmoji, dText];
-        [body appendFormat:@"%@\n%@", step.shortAction.uppercaseString, shortStreet];
-        if (!urgent && summary.length > 0) {
-            [body appendFormat:@"\n%@", summary];
-        }
-    } else {
-        // Kiểu 2: Gọn nhẹ tiêu chuẩn
-        if (urgent) {
-            title = [NSString stringWithFormat:@"%@ %@ (%@)", step.bandEmoji, step.shortAction.uppercaseString, dText];
-        } else {
-            title = [NSString stringWithFormat:@"%@ %@ • %@", step.bandEmoji, MNFormatDistance(dist), step.shortAction];
-        }
-        [body appendString:shortStreet];
-        if (summary.length > 0) {
-            [body appendFormat:@"\n%@", summary];
-        }
-    }
-
-    NSString *sig = [NSString stringWithFormat:@"%ld|%@|%@", (long)style, title, shortStreet];
-    if (!force && [sig isEqualToString:self.lastSig] && [[NSDate date] timeIntervalSinceDate:self.lastSentDate] < 8.0) {
-        return;
-    }
-    self.lastSig = sig;
-    self.lastSentDate = [NSDate date];
-    [self pushRawTitle:title body:body delay:0];
-}
-
-- (void)pushRawTitle:(NSString *)title body:(NSString *)body delay:(NSTimeInterval)delay {
-    NSArray<NSString *> *slots = @[@"minavi.turn.0", @"minavi.turn.1"];
-    UNUserNotificationCenter *center = [UNUserNotificationCenter currentNotificationCenter];
-    [center removeDeliveredNotificationsWithIdentifiers:slots];
-
-    UNMutableNotificationContent *content = [[UNMutableNotificationContent alloc] init];
-    content.title = title;
-    content.body = body;
-    content.sound = [UNNotificationSound defaultSound];
-    if (@available(iOS 15.0, *)) {
-        content.interruptionLevel = UNNotificationInterruptionLevelTimeSensitive;
-    }
-
-    self.slotToggle = (self.slotToggle + 1) % 2;
-    NSString *ident = slots[self.slotToggle];
-    UNNotificationTrigger *trigger = (delay > 0.1)
-        ? [UNTimeIntervalNotificationTrigger triggerWithTimeInterval:delay repeats:NO]
-        : nil;
-    UNNotificationRequest *req = [UNNotificationRequest requestWithIdentifier:ident content:content trigger:trigger];
-    [center addNotificationRequest:req withCompletionHandler:nil];
-}
-
-- (void)clearAlerts {
-    NSArray<NSString *> *slots = @[@"minavi.turn.0", @"minavi.turn.1"];
-    [[UNUserNotificationCenter currentNotificationCenter] removeDeliveredNotificationsWithIdentifiers:slots];
-    [[UNUserNotificationCenter currentNotificationCenter] removePendingNotificationRequestsWithIdentifiers:slots];
-    self.lastSig = nil;
-}
-
-// CRITICAL: Including UNNotificationPresentationOptionList makes iOS broadcast via Bluetooth ANCS to Mi Band 9 even when foregrounded!
-- (void)userNotificationCenter:(UNUserNotificationCenter *)center
-       willPresentNotification:(UNNotification *)notification
-         withCompletionHandler:(void (^)(UNNotificationPresentationOptions))completionHandler {
-    completionHandler(UNNotificationPresentationOptionBanner | UNNotificationPresentationOptionList | UNNotificationPresentationOptionSound);
-}
-
-- (void)speak:(NSString *)text {
-    if (self.voiceMuted || text.length == 0) return;
-    AVAudioSession *sess = [AVAudioSession sharedInstance];
-    [sess setCategory:AVAudioSessionCategoryPlayback
-                 mode:AVAudioSessionModeVoicePrompt
-              options:(AVAudioSessionCategoryOptionDuckOthers | AVAudioSessionCategoryOptionInterruptSpokenAudioAndMixWithOthers)
-                error:nil];
-    [sess setActive:YES error:nil];
-    if (self.synth.isSpeaking) [self.synth stopSpeakingAtBoundary:AVSpeechBoundaryImmediate];
-    AVSpeechUtterance *utt = [AVSpeechUtterance speechUtteranceWithString:text];
-    utt.voice = [AVSpeechSynthesisVoice voiceWithLanguage:@"vi-VN"];
-    utt.rate = 0.51f;
-    [self.synth speakUtterance:utt];
-}
-
-- (void)stopSpeaking {
-    if (self.synth.isSpeaking) [self.synth stopSpeakingAtBoundary:AVSpeechBoundaryImmediate];
-    [[AVAudioSession sharedInstance] setActive:NO withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation error:nil];
-}
-
-- (void)speechSynthesizer:(AVSpeechSynthesizer *)synthesizer didFinishSpeechUtterance:(AVSpeechUtterance *)utterance {
-    [[AVAudioSession sharedInstance] setActive:NO withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation error:nil];
-}
-
-@end
-
-// ============================================================================
-// Google Maps Shared Route & URL Resolver
-// ============================================================================
-@interface MNGoogleShareResolver : NSObject
-+ (void)resolveText:(NSString *)rawText
-         nearCenter:(CLLocationCoordinate2D)center
-          hasCenter:(BOOL)hasCenter
-         completion:(void (^)(NSString *name, CLLocationCoordinate2D coord, NSNumber *modeHint, NSError *error))completion;
-@end
-
-@implementation MNGoogleShareResolver
-
-+ (BOOL)matchLatLng:(NSString *)pattern inText:(NSString *)text latIdx:(NSInteger)latIdx lngIdx:(NSInteger)lngIdx lastMatch:(BOOL)useLast outCoord:(CLLocationCoordinate2D *)outCoord {
-    NSRegularExpression *re = [NSRegularExpression regularExpressionWithPattern:pattern options:0 error:nil];
-    if (!re) return NO;
-    NSArray<NSTextCheckingResult *> *matches = [re matchesInString:text options:0 range:NSMakeRange(0, text.length)];
-    NSTextCheckingResult *m = useLast ? matches.lastObject : matches.firstObject;
-    if (!m || m.numberOfRanges <= MAX(latIdx, lngIdx)) return NO;
-    double lat = [[text substringWithRange:[m rangeAtIndex:latIdx]] doubleValue];
-    double lng = [[text substringWithRange:[m rangeAtIndex:lngIdx]] doubleValue];
-    if (fabs(lat) <= 90.0 && fabs(lng) <= 180.0 && (fabs(lat) > 0.0001 || fabs(lng) > 0.0001)) {
-        *outCoord = CLLocationCoordinate2DMake(lat, lng);
-        return YES;
-    }
-    return NO;
-}
-
-+ (NSString *)extractTitleFromShareText:(NSString *)text {
-    NSArray<NSString *> *pats = @[
-        @"(?:Từ|từ)\\s+.+?\\s+đến\\s+(.+?)(?:\\s+qua\\s+|\\.\\s*$|\\n|$)",
-        @"(?:From|from)\\s+.+?\\s+to\\s+(.+?)(?:\\s+via\\s+|\\.\\s*$|\\n|$)"
-    ];
-    for (NSString *p in pats) {
-        NSRegularExpression *re = [NSRegularExpression regularExpressionWithPattern:p options:0 error:nil];
-        NSTextCheckingResult *m = [re firstMatchInString:text options:0 range:NSMakeRange(0, text.length)];
-        if (m && m.numberOfRanges >= 2) {
-            NSString *cand = [[text substringWithRange:[m rangeAtIndex:1]] stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@" .,;\n\t"]];
-            if (cand.length > 0 && ![cand.lowercaseString hasPrefix:@"http"]) return cand;
-        }
-    }
-    NSArray<NSString *> *lines = [text componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]];
-    NSMutableArray<NSString *> *cleanLines = [NSMutableArray array];
-    for (NSString *l in lines) {
-        NSString *t = [l stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-        if (t.length > 0) [cleanLines addObject:t];
-    }
-    if (cleanLines.count >= 2) {
-        NSString *first = cleanLines[0];
-        NSString *low = first.lowercaseString;
-        if (![low hasPrefix:@"http"] && ![low containsString:@"đã chia sẻ tuyến đường"] && ![low containsString:@"shared route"]) {
-            return first;
-        }
-    }
-    return nil;
-}
-
-+ (NSString *)cleanTitle:(NSString *)raw {
-    NSString *s = [[raw stringByReplacingOccurrencesOfString:@"+" withString:@" "] stringByRemovingPercentEncoding] ?: raw;
-    s = [s stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    NSArray<NSString *> *parts = [s componentsSeparatedByString:@","];
-    if (parts.count >= 3) {
-        return [[NSString stringWithFormat:@"%@,%@", parts[0], parts[1]] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
-    }
-    return s;
-}
-
-+ (NSString *)lastDirSegment:(NSString *)urlStr {
-    NSRange r = [urlStr rangeOfString:@"/maps/dir/" options:NSCaseInsensitiveSearch];
-    if (r.location == NSNotFound) return nil;
-    NSString *tail = [urlStr substringFromIndex:NSMaxRange(r)];
-    NSRange q = [tail rangeOfString:@"?"];
-    if (q.location != NSNotFound) tail = [tail substringToIndex:q.location];
-    NSArray<NSString *> *segs = [tail componentsSeparatedByString:@"/"];
-    NSMutableArray<NSString *> *wps = [NSMutableArray array];
-    for (NSString *seg in segs) {
-        NSString *t = [seg stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-        if (t.length == 0) continue;
-        if ([t hasPrefix:@"@"] || [t.lowercaseString hasPrefix:@"data="] || [t.lowercaseString isEqualToString:@"am=t"]) break;
-        NSString *dec = [[t stringByReplacingOccurrencesOfString:@"+" withString:@" "] stringByRemovingPercentEncoding] ?: t;
-        if (dec.length > 0 && ![dec isEqualToString:@"''"]) [wps addObject:dec];
-    }
-    return wps.lastObject;
-}
-
-+ (void)searchPlace:(NSString *)query
-         nearCenter:(CLLocationCoordinate2D)center
-          hasCenter:(BOOL)hasCenter
-         modeNumber:(NSNumber *)modeHint
-      overrideTitle:(NSString *)overrideTitle
-         completion:(void (^)(NSString *, CLLocationCoordinate2D, NSNumber *, NSError *))completion {
-    MKLocalSearchRequest *req = [[MKLocalSearchRequest alloc] init];
-    req.naturalLanguageQuery = query;
-    if (hasCenter) {
-        req.region = MKCoordinateRegionMakeWithDistance(center, 35000, 35000);
-    }
-    [[[MKLocalSearch alloc] initWithRequest:req] startWithCompletionHandler:^(MKLocalSearchResponse *resp, NSError *err) {
-        MKMapItem *first = resp.mapItems.firstObject;
-        if (!first) {
-            NSError *e = err ?: [NSError errorWithDomain:@"MiNavi" code:404 userInfo:@{NSLocalizedDescriptionKey: @"Không tìm thấy địa điểm này trên bản đồ."}];
-            completion(nil, kCLLocationCoordinate2DInvalid, nil, e);
-            return;
-        }
-        NSString *finalName = overrideTitle.length > 0 ? overrideTitle : (first.name ?: query);
-        completion(finalName, first.placemark.coordinate, modeHint, nil);
-    }];
-}
-
-+ (void)resolveExpandedURL:(NSString *)urlStr
-             fallbackTitle:(NSString *)fallbackTitle
-                nearCenter:(CLLocationCoordinate2D)center
-                 hasCenter:(BOOL)hasCenter
-                completion:(void (^)(NSString *, CLLocationCoordinate2D, NSNumber *, NSError *))completion {
-    NSString *low = urlStr.lowercaseString;
-    NSNumber *modeHint = nil;
-    if ([low containsString:@"!3e9"] || [low containsString:@"travelmode=two-wheeler"] || [low containsString:@"travelmode=motorcycle"]) {
-        modeHint = @(MNTransportMotorbike);
-    } else if ([low containsString:@"!3e2"] || [low containsString:@"travelmode=walking"] || [low containsString:@"dirflg=w"]) {
-        modeHint = @(MNTransportWalking);
-    }
-
-    BOOL isDir = [low containsString:@"/maps/dir"] || [low containsString:@"daddr="] || [low containsString:@"destination="];
-    NSURLComponents *comps = [NSURLComponents componentsWithString:urlStr];
-
-    if (isDir) {
-        for (NSURLQueryItem *qi in comps.queryItems) {
-            NSString *k = qi.name.lowercaseString;
-            if (([k isEqualToString:@"destination"] || [k isEqualToString:@"daddr"]) && qi.value.length > 0) {
-                NSString *v = [qi.value stringByReplacingOccurrencesOfString:@"+" withString:@" "];
-                CLLocationCoordinate2D c;
-                if ([self matchLatLng:@"^\\s*\\(?(-?\\d{1,2}\\.\\d+)\\s*,\\s*(-?\\d{1,3}\\.\\d+)\\)?\\s*$" inText:v latIdx:1 lngIdx:2 lastMatch:NO outCoord:&c]) {
-                    completion(fallbackTitle ?: @"Điểm đến Google Maps", c, modeHint, nil);
-                    return;
-                }
-                [self searchPlace:v nearCenter:center hasCenter:hasCenter modeNumber:modeHint overrideTitle:fallbackTitle completion:completion];
-                return;
-            }
-        }
-
-        NSString *seg = [self lastDirSegment:urlStr];
-        CLLocationCoordinate2D dummy;
-        BOOL segIsCoord = seg && [self matchLatLng:@"^\\s*\\(?(-?\\d{1,2}\\.\\d+)\\s*,\\s*(-?\\d{1,3}\\.\\d+)\\)?\\s*$" inText:seg latIdx:1 lngIdx:2 lastMatch:NO outCoord:&dummy];
-        NSString *bestTitle = (!segIsCoord && seg.length > 0) ? [self cleanTitle:seg] : (fallbackTitle ?: @"Điểm đến Google Maps");
-
-        // Last !1d<LNG>!2d<LAT> in /maps/dir/ is ALWAYS the final destination!
-        CLLocationCoordinate2D dataCoord;
-        if ([self matchLatLng:@"!1d(-?\\d{1,3}\\.\\d+)!2d(-?\\d{1,2}\\.\\d+)" inText:urlStr latIdx:2 lngIdx:1 lastMatch:YES outCoord:&dataCoord]) {
-            completion(bestTitle, dataCoord, modeHint, nil);
-            return;
-        }
-        if ([self matchLatLng:@"!3d(-?\\d{1,2}\\.\\d+)!4d(-?\\d{1,3}\\.\\d+)" inText:urlStr latIdx:1 lngIdx:2 lastMatch:YES outCoord:&dataCoord]) {
-            completion(bestTitle, dataCoord, modeHint, nil);
-            return;
-        }
-        if (segIsCoord) {
-            completion(fallbackTitle ?: @"Điểm đến Google Maps", dummy, modeHint, nil);
-            return;
-        }
-        if (seg.length > 0) {
-            [self searchPlace:[self cleanTitle:seg] nearCenter:center hasCenter:hasCenter modeNumber:modeHint overrideTitle:fallbackTitle completion:completion];
-            return;
-        }
-    }
-
-    // Place URL (!3dLAT!4dLNG or ?q= or @lat,lng)
-    CLLocationCoordinate2D placeCoord;
-    if ([self matchLatLng:@"!3d(-?\\d{1,2}\\.\\d+)!4d(-?\\d{1,3}\\.\\d+)" inText:urlStr latIdx:1 lngIdx:2 lastMatch:YES outCoord:&placeCoord] ||
-        [self matchLatLng:@"[?&](?:q|ll|query|center)=(-?\\d{1,2}\\.\\d+)[,+](-?\\d{1,3}\\.\\d+)" inText:urlStr latIdx:1 lngIdx:2 lastMatch:NO outCoord:&placeCoord] ||
-        [self matchLatLng:@"@(-?\\d{1,2}\\.\\d+),(-?\\d{1,3}\\.\\d+)" inText:urlStr latIdx:1 lngIdx:2 lastMatch:NO outCoord:&placeCoord]) {
-        NSString *pName = fallbackTitle;
-        if (!pName) {
-            NSRegularExpression *re = [NSRegularExpression regularExpressionWithPattern:@"/maps/place/([^/@?]+)" options:0 error:nil];
-            NSTextCheckingResult *m = [re firstMatchInString:urlStr options:0 range:NSMakeRange(0, urlStr.length)];
-            if (m && m.numberOfRanges >= 2) pName = [self cleanTitle:[urlStr substringWithRange:[m rangeAtIndex:1]]];
-        }
-        completion(pName ?: @"Địa điểm Google Maps", placeCoord, modeHint, nil);
-        return;
-    }
-
-    for (NSURLQueryItem *qi in comps.queryItems) {
-        if (([qi.name isEqualToString:@"q"] || [qi.name isEqualToString:@"query"]) && qi.value.length > 0) {
-            [self searchPlace:[self cleanTitle:qi.value] nearCenter:center hasCenter:hasCenter modeNumber:modeHint overrideTitle:fallbackTitle completion:completion];
-            return;
-        }
-    }
-
-    if (fallbackTitle.length > 0) {
-        [self searchPlace:fallbackTitle nearCenter:center hasCenter:hasCenter modeNumber:modeHint overrideTitle:fallbackTitle completion:completion];
-    } else {
-        NSError *e = [NSError errorWithDomain:@"MiNavi" code:400 userInfo:@{NSLocalizedDescriptionKey: @"Không đọc được toạ độ từ đường link chia sẻ."}];
-        completion(nil, kCLLocationCoordinate2DInvalid, nil, e);
-    }
-}
-
-+ (void)resolveText:(NSString *)rawText
-         nearCenter:(CLLocationCoordinate2D)center
-          hasCenter:(BOOL)hasCenter
-         completion:(void (^)(NSString *, CLLocationCoordinate2D, NSNumber *, NSError *))completion {
-    NSString *trimmed = [rawText stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    if (trimmed.length == 0) {
-        NSError *e = [NSError errorWithDomain:@"MiNavi" code:400 userInfo:@{NSLocalizedDescriptionKey: @"Nội dung tìm kiếm trống."}];
-        completion(nil, kCLLocationCoordinate2DInvalid, nil, e);
-        return;
-    }
-
-    NSString *hintTitle = [self extractTitleFromShareText:trimmed];
-    CLLocationCoordinate2D direct;
-    if ([self matchLatLng:@"^\\s*\\(?(-?\\d{1,2}\\.\\d+)\\s*,\\s*(-?\\d{1,3}\\.\\d+)\\)?\\s*$" inText:trimmed latIdx:1 lngIdx:2 lastMatch:NO outCoord:&direct]) {
-        completion(hintTitle ?: @"Điểm đã ghim", direct, nil, nil);
-        return;
-    }
-
-    NSDataDetector *det = [NSDataDetector dataDetectorWithTypes:NSTextCheckingTypeLink error:nil];
-    NSURL *foundURL = [det firstMatchInString:trimmed options:0 range:NSMakeRange(0, trimmed.length)].URL;
-    if (foundURL) {
-        NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:foundURL cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:8.0];
-        [req setValue:@"Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1" forHTTPHeaderField:@"User-Agent"];
-        [[[NSURLSession sharedSession] dataTaskWithRequest:req completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
-            NSString *expanded = resp.URL.absoluteString ?: foundURL.absoluteString;
-            if ([expanded containsString:@"goo.gl"] && data.length > 0) {
-                NSString *html = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-                if (html) {
-                    NSRegularExpression *re = [NSRegularExpression regularExpressionWithPattern:@"https://(?:www\\.)?google\\.com/maps/[^\"'\\s<>]+" options:0 error:nil];
-                    NSTextCheckingResult *m = [re firstMatchInString:html options:0 range:NSMakeRange(0, html.length)];
-                    if (m) expanded = [[html substringWithRange:m.range] stringByReplacingOccurrencesOfString:@"&amp;" withString:@"&"];
-                }
-            }
-            NSString *decoded = [expanded stringByRemovingPercentEncoding] ?: expanded;
-            dispatch_async(dispatch_get_main_queue(), ^{
-                [self resolveExpandedURL:decoded fallbackTitle:hintTitle nearCenter:center hasCenter:hasCenter completion:completion];
-            });
-        }] resume];
-        return;
-    }
-
-    [self searchPlace:(hintTitle ?: trimmed) nearCenter:center hasCenter:hasCenter modeNumber:nil overrideTitle:nil completion:completion];
-}
-
-@end
-
-// ============================================================================
-// Main View Controller
-// ============================================================================
 @interface MNMainViewController : UIViewController <MKMapViewDelegate, CLLocationManagerDelegate, UITextFieldDelegate, MKLocalSearchCompleterDelegate, UITableViewDataSource, UITableViewDelegate>
 @property (nonatomic, strong) MKMapView *mapView;
 @property (nonatomic, strong) CLLocationManager *locManager;
 @property (nonatomic, strong) CLLocation *userLocation;
 @property (nonatomic, strong) MKLocalSearchCompleter *completer;
 @property (nonatomic, strong) NSArray<MKLocalSearchCompletion *> *suggestions;
+
+// Pending Google Share while waiting for real GPS fix!
+@property (nonatomic, copy) NSString *pendingShareText;
+@property (nonatomic, assign) BOOL pendingShareAutoStart;
+@property (nonatomic, strong) NSTimer *gpsWaitTimer;
 
 // UI Containers
 @property (nonatomic, strong) UIView *searchPanel;
@@ -562,6 +35,7 @@ static NSString *MNGiant3LineArrow(NSString *bandEmoji) {
 @property (nonatomic, strong) UIView *previewCard;
 @property (nonatomic, strong) UILabel *previewTitleLbl;
 @property (nonatomic, strong) UILabel *previewMetaLbl;
+@property (nonatomic, strong) UILabel *previewEngineLbl;
 
 @property (nonatomic, strong) UIView *navTopHUD;
 @property (nonatomic, strong) UIImageView *hudArrowImg;
@@ -569,29 +43,39 @@ static NSString *MNGiant3LineArrow(NSString *bandEmoji) {
 @property (nonatomic, strong) UILabel *hudStreetLbl;
 @property (nonatomic, strong) UILabel *hudNextLbl;
 
+// Full-screen Simple Big-Text Driving HUD (for MNPhoneHUDSimpleBigText mode!)
+@property (nonatomic, strong) UIView *simpleHUDView;
+@property (nonatomic, strong) UIImageView *simpleArrowImg;
+@property (nonatomic, strong) UILabel *simpleDistLbl;
+@property (nonatomic, strong) UILabel *simpleStreetLbl;
+@property (nonatomic, strong) UILabel *simpleNextLbl;
+@property (nonatomic, strong) UILabel *simpleSpeedLbl;
+
 @property (nonatomic, strong) UIView *navBottomBar;
 @property (nonatomic, strong) UILabel *navEtaLbl;
 @property (nonatomic, strong) UILabel *navRemainLbl;
 @property (nonatomic, strong) UILabel *speedLbl;
 @property (nonatomic, strong) UIButton *voiceBtn;
+@property (nonatomic, strong) UIButton *hudModeBtn;
+@property (nonatomic, strong) UIButton *stepsBtn;
 @property (nonatomic, strong) UIActivityIndicatorView *spinner;
+@property (nonatomic, strong) UILabel *statusToastLbl;
 
-// Route & Navigation State
+// Active Route & Tracking State
 @property (nonatomic, assign) MNTransportMode transportMode;
-@property (nonatomic, strong) MKPolyline *activePolyline;
-@property (nonatomic, strong) NSArray<MNNavStep *> *steps;
-@property (nonatomic, copy) NSString *destName;
-@property (nonatomic, assign) CLLocationCoordinate2D destCoord;
-@property (nonatomic, assign) CLLocationDistance totalDistance;
-@property (nonatomic, assign) NSTimeInterval totalTime;
-
+@property (nonatomic, strong) MNCalculatedRoute *activeRoute;
+@property (nonatomic, strong) NSArray<CLLocation *> *activeWaypoints;
 @property (nonatomic, assign) BOOL isNavigating;
 @property (nonatomic, assign) BOOL isSimulating;
-@property (nonatomic, assign) NSInteger currentStepIdx;
-@property (nonatomic, assign) BOOL announcedPrep;
-@property (nonatomic, assign) BOOL announcedNow;
+@property (nonatomic, assign) NSInteger activeManeuverIdx;
+@property (nonatomic, assign) NSInteger lastMatchedVertex;
+@property (nonatomic, strong) NSMutableSet<NSNumber *> *firedMilestones;
 @property (nonatomic, assign) NSInteger offRouteStrikes;
 @property (nonatomic, strong) NSDate *lastRerouteDate;
+@property (nonatomic, assign) BOOL isRerouting;
+@property (nonatomic, assign) NSInteger currentSpeedKmh;
+
+// Sofa Simulator
 @property (nonatomic, strong) NSTimer *simTimer;
 @property (nonatomic, strong) NSArray<CLLocation *> *simLocations;
 @property (nonatomic, assign) NSInteger simIdx;
@@ -601,25 +85,42 @@ static NSString *MNGiant3LineArrow(NSString *bandEmoji) {
 
 @implementation MNMainViewController
 
+- (UIColor *)emerald {
+    return [UIColor colorWithRed:0.082 green:0.502 blue:0.239 alpha:1.0];
+}
+
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor = [UIColor systemBackgroundColor];
     self.transportMode = MNTransportMotorbike;
     self.lastRerouteDate = [NSDate distantPast];
+    self.firedMilestones = [NSMutableSet set];
 
     [self setupMap];
     [self setupLocationAndCompleter];
     [self setupSearchUI];
     [self setupPreviewCard];
     [self setupActiveNavUI];
+    [self setupSimpleBigHUD];
     [self setupFloatingButtons];
+    [self applyAppearanceFromSettings];
     [self reloadSavedChips];
 
     [[MNNotificationManager shared] requestPermission];
 }
 
-- (UIColor *)emeraldColor {
-    return [UIColor colorWithRed:0.082 green:0.502 blue:0.239 alpha:1.0];
+- (void)applyAppearanceFromSettings {
+    MNSettings *cfg = [MNSettings shared];
+    if (cfg.phoneHUDMode == MNPhoneHUDMapDark) {
+        self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    } else if (cfg.phoneHUDMode == MNPhoneHUDMapAuto) {
+        self.overrideUserInterfaceStyle = UIUserInterfaceStyleUnspecified;
+    } else {
+        self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    }
+    self.simpleHUDView.hidden = !(self.isNavigating && cfg.phoneHUDMode == MNPhoneHUDSimpleBigText);
+    self.navTopHUD.hidden = !(self.isNavigating && cfg.phoneHUDMode != MNPhoneHUDSimpleBigText);
+    [self refreshVoiceButtonIcon];
 }
 
 - (void)setupMap {
@@ -629,7 +130,7 @@ static NSString *MNGiant3LineArrow(NSString *bandEmoji) {
     self.mapView.showsUserLocation = YES;
     self.mapView.showsTraffic = YES;
     self.mapView.showsCompass = YES;
-    MKCoordinateRegion vn = MKCoordinateRegionMakeWithDistance(CLLocationCoordinate2DMake(10.776889, 106.700806), 6000, 6000);
+    MKCoordinateRegion vn = MKCoordinateRegionMakeWithDistance(CLLocationCoordinate2DMake(16.047079, 108.206230), 1200000, 1200000);
     [self.mapView setRegion:vn animated:NO];
     [self.view addSubview:self.mapView];
 }
@@ -638,7 +139,7 @@ static NSString *MNGiant3LineArrow(NSString *bandEmoji) {
     self.locManager = [[CLLocationManager alloc] init];
     self.locManager.delegate = self;
     self.locManager.desiredAccuracy = kCLLocationAccuracyBestForNavigation;
-    self.locManager.distanceFilter = 5.0;
+    self.locManager.distanceFilter = 4.0;
     [self.locManager requestAlwaysAuthorization];
     [self.locManager startUpdatingLocation];
 
@@ -672,16 +173,16 @@ static NSString *MNGiant3LineArrow(NSString *bandEmoji) {
     [self.searchField addTarget:self action:@selector(onSearchTextChanged) forControlEvents:UIControlEventEditingChanged];
     [barBox addSubview:self.searchField];
 
-    UIButton *bandBtn = [UIButton buttonWithType:UIButtonTypeSystem];
-    bandBtn.translatesAutoresizingMaskIntoConstraints = NO;
-    bandBtn.backgroundColor = [self emeraldColor];
-    bandBtn.tintColor = [UIColor whiteColor];
-    bandBtn.layer.cornerRadius = 14;
-    [bandBtn setImage:[UIImage systemImageNamed:@"applewatch.radiowaves.left.and.right"] forState:UIControlStateNormal];
-    [bandBtn addTarget:self action:@selector(openMiBandHelp) forControlEvents:UIControlEventTouchUpInside];
-    [self.searchPanel addSubview:bandBtn];
+    UIButton *settingsBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    settingsBtn.translatesAutoresizingMaskIntoConstraints = NO;
+    settingsBtn.backgroundColor = [self emerald];
+    settingsBtn.tintColor = [UIColor whiteColor];
+    settingsBtn.layer.cornerRadius = 14;
+    [settingsBtn setImage:[UIImage systemImageNamed:@"gearshape.fill"] forState:UIControlStateNormal];
+    [settingsBtn addTarget:self action:@selector(openFullSettings) forControlEvents:UIControlEventTouchUpInside];
+    [self.searchPanel addSubview:settingsBtn];
 
-    self.modeControl = [[UISegmentedControl alloc] initWithItems:@[@"🛵 Xe máy (Né CT)", @"🚗 Ô tô", @"🚶 Đi bộ"]];
+    self.modeControl = [[UISegmentedControl alloc] initWithItems:@[@"🛵 Xe máy", @"🚗 Ô tô", @"🚶 Đi bộ"]];
     self.modeControl.translatesAutoresizingMaskIntoConstraints = NO;
     self.modeControl.selectedSegmentIndex = 0;
     self.modeControl.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
@@ -692,11 +193,21 @@ static NSString *MNGiant3LineArrow(NSString *bandEmoji) {
     pasteBtn.translatesAutoresizingMaskIntoConstraints = NO;
     pasteBtn.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
     pasteBtn.layer.cornerRadius = 14;
-    [pasteBtn setTitle:@"📋 Dán link Zalo / Google Maps" forState:UIControlStateNormal];
-    [pasteBtn setTitleColor:[self emeraldColor] forState:UIControlStateNormal];
+    [pasteBtn setTitle:@"📋 Dán link Google / Zalo" forState:UIControlStateNormal];
+    [pasteBtn setTitleColor:[self emerald] forState:UIControlStateNormal];
     pasteBtn.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
     [pasteBtn addTarget:self action:@selector(onPasteLinkTapped) forControlEvents:UIControlEventTouchUpInside];
     [self.searchPanel addSubview:pasteBtn];
+
+    UIButton *testQuickBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    testQuickBtn.translatesAutoresizingMaskIntoConstraints = NO;
+    testQuickBtn.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
+    testQuickBtn.layer.cornerRadius = 14;
+    [testQuickBtn setTitle:@"⌚ Cài đặt & Test" forState:UIControlStateNormal];
+    [testQuickBtn setTitleColor:[UIColor labelColor] forState:UIControlStateNormal];
+    testQuickBtn.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
+    [testQuickBtn addTarget:self action:@selector(openFullSettings) forControlEvents:UIControlEventTouchUpInside];
+    [self.searchPanel addSubview:testQuickBtn];
 
     self.savedScroll = [[UIScrollView alloc] init];
     self.savedScroll.translatesAutoresizingMaskIntoConstraints = NO;
@@ -719,17 +230,17 @@ static NSString *MNGiant3LineArrow(NSString *bandEmoji) {
 
         [barBox.topAnchor constraintEqualToAnchor:self.searchPanel.topAnchor],
         [barBox.leadingAnchor constraintEqualToAnchor:self.searchPanel.leadingAnchor],
-        [barBox.trailingAnchor constraintEqualToAnchor:bandBtn.leadingAnchor constant:-8],
+        [barBox.trailingAnchor constraintEqualToAnchor:settingsBtn.leadingAnchor constant:-8],
         [barBox.heightAnchor constraintEqualToConstant:46],
 
         [self.searchField.leadingAnchor constraintEqualToAnchor:barBox.leadingAnchor constant:12],
         [self.searchField.trailingAnchor constraintEqualToAnchor:barBox.trailingAnchor constant:-8],
         [self.searchField.centerYAnchor constraintEqualToAnchor:barBox.centerYAnchor],
 
-        [bandBtn.topAnchor constraintEqualToAnchor:self.searchPanel.topAnchor],
-        [bandBtn.trailingAnchor constraintEqualToAnchor:self.searchPanel.trailingAnchor],
-        [bandBtn.widthAnchor constraintEqualToConstant:46],
-        [bandBtn.heightAnchor constraintEqualToConstant:46],
+        [settingsBtn.topAnchor constraintEqualToAnchor:self.searchPanel.topAnchor],
+        [settingsBtn.trailingAnchor constraintEqualToAnchor:self.searchPanel.trailingAnchor],
+        [settingsBtn.widthAnchor constraintEqualToConstant:46],
+        [settingsBtn.heightAnchor constraintEqualToConstant:46],
 
         [self.modeControl.topAnchor constraintEqualToAnchor:barBox.bottomAnchor constant:8],
         [self.modeControl.leadingAnchor constraintEqualToAnchor:self.searchPanel.leadingAnchor],
@@ -739,7 +250,12 @@ static NSString *MNGiant3LineArrow(NSString *bandEmoji) {
         [pasteBtn.topAnchor constraintEqualToAnchor:self.modeControl.bottomAnchor constant:8],
         [pasteBtn.leadingAnchor constraintEqualToAnchor:self.searchPanel.leadingAnchor],
         [pasteBtn.heightAnchor constraintEqualToConstant:32],
-        [pasteBtn.widthAnchor constraintEqualToConstant:215],
+        [pasteBtn.widthAnchor constraintEqualToConstant:192],
+
+        [testQuickBtn.topAnchor constraintEqualToAnchor:pasteBtn.topAnchor],
+        [testQuickBtn.leadingAnchor constraintEqualToAnchor:pasteBtn.trailingAnchor constant:8],
+        [testQuickBtn.heightAnchor constraintEqualToConstant:32],
+        [testQuickBtn.widthAnchor constraintEqualToConstant:130],
 
         [self.savedScroll.topAnchor constraintEqualToAnchor:pasteBtn.bottomAnchor constant:6],
         [self.savedScroll.leadingAnchor constraintEqualToAnchor:self.searchPanel.leadingAnchor],
@@ -774,8 +290,21 @@ static NSString *MNGiant3LineArrow(NSString *bandEmoji) {
     self.previewMetaLbl = [[UILabel alloc] init];
     self.previewMetaLbl.translatesAutoresizingMaskIntoConstraints = NO;
     self.previewMetaLbl.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
-    self.previewMetaLbl.textColor = [self emeraldColor];
+    self.previewMetaLbl.textColor = [self emerald];
     [self.previewCard addSubview:self.previewMetaLbl];
+
+    self.previewEngineLbl = [[UILabel alloc] init];
+    self.previewEngineLbl.translatesAutoresizingMaskIntoConstraints = NO;
+    self.previewEngineLbl.font = [UIFont systemFontOfSize:12 weight:UIFontWeightMedium];
+    self.previewEngineLbl.textColor = [UIColor secondaryLabelColor];
+    [self.previewCard addSubview:self.previewEngineLbl];
+
+    UIButton *listBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    listBtn.translatesAutoresizingMaskIntoConstraints = NO;
+    [listBtn setImage:[UIImage systemImageNamed:@"list.bullet.circle.fill"] forState:UIControlStateNormal];
+    listBtn.tintColor = [self emerald];
+    [listBtn addTarget:self action:@selector(showUpcomingTurnsSheet) forControlEvents:UIControlEventTouchUpInside];
+    [self.previewCard addSubview:listBtn];
 
     UIButton *saveBtn = [UIButton buttonWithType:UIButtonTypeSystem];
     saveBtn.translatesAutoresizingMaskIntoConstraints = NO;
@@ -793,9 +322,9 @@ static NSString *MNGiant3LineArrow(NSString *bandEmoji) {
 
     UIButton *simBtn = [UIButton buttonWithType:UIButtonTypeSystem];
     simBtn.translatesAutoresizingMaskIntoConstraints = NO;
-    simBtn.backgroundColor = [[self emeraldColor] colorWithAlphaComponent:0.14];
+    simBtn.backgroundColor = [[self emerald] colorWithAlphaComponent:0.14];
     [simBtn setTitle:@"⌚ Thử lên Band" forState:UIControlStateNormal];
-    [simBtn setTitleColor:[self emeraldColor] forState:UIControlStateNormal];
+    [simBtn setTitleColor:[self emerald] forState:UIControlStateNormal];
     simBtn.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
     simBtn.layer.cornerRadius = 14;
     [simBtn addTarget:self action:@selector(startSimulation) forControlEvents:UIControlEventTouchUpInside];
@@ -803,7 +332,7 @@ static NSString *MNGiant3LineArrow(NSString *bandEmoji) {
 
     UIButton *goBtn = [UIButton buttonWithType:UIButtonTypeSystem];
     goBtn.translatesAutoresizingMaskIntoConstraints = NO;
-    goBtn.backgroundColor = [self emeraldColor];
+    goBtn.backgroundColor = [self emerald];
     [goBtn setTitle:@"▶  BẮT ĐẦU DẪN ĐƯỜNG" forState:UIControlStateNormal];
     [goBtn setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
     goBtn.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightBold];
@@ -817,29 +346,38 @@ static NSString *MNGiant3LineArrow(NSString *bandEmoji) {
         [self.previewCard.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-12],
         [self.previewCard.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-8],
 
-        [self.previewTitleLbl.topAnchor constraintEqualToAnchor:self.previewCard.topAnchor constant:16],
+        [self.previewTitleLbl.topAnchor constraintEqualToAnchor:self.previewCard.topAnchor constant:14],
         [self.previewTitleLbl.leadingAnchor constraintEqualToAnchor:self.previewCard.leadingAnchor constant:16],
-        [self.previewTitleLbl.trailingAnchor constraintEqualToAnchor:saveBtn.leadingAnchor constant:-8],
+        [self.previewTitleLbl.trailingAnchor constraintEqualToAnchor:listBtn.leadingAnchor constant:-6],
 
-        [saveBtn.topAnchor constraintEqualToAnchor:self.previewCard.topAnchor constant:14],
-        [saveBtn.trailingAnchor constraintEqualToAnchor:closeBtn.leadingAnchor constant:-8],
-        [saveBtn.widthAnchor constraintEqualToConstant:34],
-        [saveBtn.heightAnchor constraintEqualToConstant:34],
+        [listBtn.topAnchor constraintEqualToAnchor:self.previewCard.topAnchor constant:12],
+        [listBtn.trailingAnchor constraintEqualToAnchor:saveBtn.leadingAnchor constant:-4],
+        [listBtn.widthAnchor constraintEqualToConstant:32],
+        [listBtn.heightAnchor constraintEqualToConstant:32],
 
-        [closeBtn.topAnchor constraintEqualToAnchor:self.previewCard.topAnchor constant:14],
-        [closeBtn.trailingAnchor constraintEqualToAnchor:self.previewCard.trailingAnchor constant:-14],
-        [closeBtn.widthAnchor constraintEqualToConstant:34],
-        [closeBtn.heightAnchor constraintEqualToConstant:34],
+        [saveBtn.topAnchor constraintEqualToAnchor:self.previewCard.topAnchor constant:12],
+        [saveBtn.trailingAnchor constraintEqualToAnchor:closeBtn.leadingAnchor constant:-4],
+        [saveBtn.widthAnchor constraintEqualToConstant:32],
+        [saveBtn.heightAnchor constraintEqualToConstant:32],
 
-        [self.previewMetaLbl.topAnchor constraintEqualToAnchor:self.previewTitleLbl.bottomAnchor constant:6],
+        [closeBtn.topAnchor constraintEqualToAnchor:self.previewCard.topAnchor constant:12],
+        [closeBtn.trailingAnchor constraintEqualToAnchor:self.previewCard.trailingAnchor constant:-12],
+        [closeBtn.widthAnchor constraintEqualToConstant:32],
+        [closeBtn.heightAnchor constraintEqualToConstant:32],
+
+        [self.previewMetaLbl.topAnchor constraintEqualToAnchor:self.previewTitleLbl.bottomAnchor constant:4],
         [self.previewMetaLbl.leadingAnchor constraintEqualToAnchor:self.previewCard.leadingAnchor constant:16],
         [self.previewMetaLbl.trailingAnchor constraintEqualToAnchor:self.previewCard.trailingAnchor constant:-16],
 
-        [simBtn.topAnchor constraintEqualToAnchor:self.previewMetaLbl.bottomAnchor constant:14],
+        [self.previewEngineLbl.topAnchor constraintEqualToAnchor:self.previewMetaLbl.bottomAnchor constant:2],
+        [self.previewEngineLbl.leadingAnchor constraintEqualToAnchor:self.previewCard.leadingAnchor constant:16],
+        [self.previewEngineLbl.trailingAnchor constraintEqualToAnchor:self.previewCard.trailingAnchor constant:-16],
+
+        [simBtn.topAnchor constraintEqualToAnchor:self.previewEngineLbl.bottomAnchor constant:12],
         [simBtn.leadingAnchor constraintEqualToAnchor:self.previewCard.leadingAnchor constant:16],
         [simBtn.widthAnchor constraintEqualToConstant:132],
         [simBtn.heightAnchor constraintEqualToConstant:48],
-        [simBtn.bottomAnchor constraintEqualToAnchor:self.previewCard.bottomAnchor constant:-16],
+        [simBtn.bottomAnchor constraintEqualToAnchor:self.previewCard.bottomAnchor constant:-14],
 
         [goBtn.topAnchor constraintEqualToAnchor:simBtn.topAnchor],
         [goBtn.leadingAnchor constraintEqualToAnchor:simBtn.trailingAnchor constant:10],
@@ -851,7 +389,7 @@ static NSString *MNGiant3LineArrow(NSString *bandEmoji) {
 - (void)setupActiveNavUI {
     self.navTopHUD = [[UIView alloc] init];
     self.navTopHUD.translatesAutoresizingMaskIntoConstraints = NO;
-    self.navTopHUD.backgroundColor = [self emeraldColor];
+    self.navTopHUD.backgroundColor = [self emerald];
     self.navTopHUD.layer.cornerRadius = 20;
     self.navTopHUD.hidden = YES;
     [self.view addSubview:self.navTopHUD];
@@ -878,7 +416,7 @@ static NSString *MNGiant3LineArrow(NSString *bandEmoji) {
     self.hudNextLbl = [[UILabel alloc] init];
     self.hudNextLbl.translatesAutoresizingMaskIntoConstraints = NO;
     self.hudNextLbl.font = [UIFont systemFontOfSize:12 weight:UIFontWeightMedium];
-    self.hudNextLbl.textColor = [UIColor colorWithWhite:1.0 alpha:0.85];
+    self.hudNextLbl.textColor = [UIColor colorWithWhite:1.0 alpha:0.88];
     [self.navTopHUD addSubview:self.hudNextLbl];
 
     self.navBottomBar = [[UIView alloc] init];
@@ -891,7 +429,7 @@ static NSString *MNGiant3LineArrow(NSString *bandEmoji) {
     self.navEtaLbl = [[UILabel alloc] init];
     self.navEtaLbl.translatesAutoresizingMaskIntoConstraints = NO;
     self.navEtaLbl.font = [UIFont systemFontOfSize:22 weight:UIFontWeightBold];
-    self.navEtaLbl.textColor = [self emeraldColor];
+    self.navEtaLbl.textColor = [self emerald];
     [self.navBottomBar addSubview:self.navEtaLbl];
 
     self.navRemainLbl = [[UILabel alloc] init];
@@ -918,8 +456,8 @@ static NSString *MNGiant3LineArrow(NSString *bandEmoji) {
 
         [self.hudArrowImg.leadingAnchor constraintEqualToAnchor:self.navTopHUD.leadingAnchor constant:16],
         [self.hudArrowImg.topAnchor constraintEqualToAnchor:self.navTopHUD.topAnchor constant:18],
-        [self.hudArrowImg.widthAnchor constraintEqualToConstant:46],
-        [self.hudArrowImg.heightAnchor constraintEqualToConstant:46],
+        [self.hudArrowImg.widthAnchor constraintEqualToConstant:48],
+        [self.hudArrowImg.heightAnchor constraintEqualToConstant:48],
 
         [self.hudDistLbl.topAnchor constraintEqualToAnchor:self.navTopHUD.topAnchor constant:14],
         [self.hudDistLbl.leadingAnchor constraintEqualToAnchor:self.hudArrowImg.trailingAnchor constant:14],
@@ -951,6 +489,81 @@ static NSString *MNGiant3LineArrow(NSString *bandEmoji) {
     ]];
 }
 
+// ============================================================================
+// Simple Big-Text Driving HUD (High-Contrast Giant Arrow & Meters on iPhone)
+// ============================================================================
+- (void)setupSimpleBigHUD {
+    self.simpleHUDView = [[UIView alloc] init];
+    self.simpleHUDView.translatesAutoresizingMaskIntoConstraints = NO;
+    self.simpleHUDView.backgroundColor = [UIColor colorWithRed:0.05 green:0.06 blue:0.08 alpha:1.0];
+    self.simpleHUDView.hidden = YES;
+    [self.view insertSubview:self.simpleHUDView belowSubview:self.navBottomBar];
+
+    self.simpleArrowImg = [[UIImageView alloc] init];
+    self.simpleArrowImg.translatesAutoresizingMaskIntoConstraints = NO;
+    self.simpleArrowImg.tintColor = [UIColor colorWithRed:0.25 green:0.92 blue:0.48 alpha:1.0];
+    self.simpleArrowImg.contentMode = UIViewContentModeScaleAspectFit;
+    [self.simpleHUDView addSubview:self.simpleArrowImg];
+
+    self.simpleDistLbl = [[UILabel alloc] init];
+    self.simpleDistLbl.translatesAutoresizingMaskIntoConstraints = NO;
+    self.simpleDistLbl.font = [UIFont systemFontOfSize:58 weight:UIFontWeightBlack];
+    self.simpleDistLbl.textColor = [UIColor whiteColor];
+    self.simpleDistLbl.textAlignment = NSTextAlignmentCenter;
+    [self.simpleHUDView addSubview:self.simpleDistLbl];
+
+    self.simpleStreetLbl = [[UILabel alloc] init];
+    self.simpleStreetLbl.translatesAutoresizingMaskIntoConstraints = NO;
+    self.simpleStreetLbl.font = [UIFont systemFontOfSize:26 weight:UIFontWeightBold];
+    self.simpleStreetLbl.textColor = [UIColor colorWithRed:1.0 green:0.85 blue:0.30 alpha:1.0];
+    self.simpleStreetLbl.textAlignment = NSTextAlignmentCenter;
+    self.simpleStreetLbl.numberOfLines = 3;
+    [self.simpleHUDView addSubview:self.simpleStreetLbl];
+
+    self.simpleNextLbl = [[UILabel alloc] init];
+    self.simpleNextLbl.translatesAutoresizingMaskIntoConstraints = NO;
+    self.simpleNextLbl.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
+    self.simpleNextLbl.textColor = [UIColor colorWithWhite:0.75 alpha:1.0];
+    self.simpleNextLbl.textAlignment = NSTextAlignmentCenter;
+    self.simpleNextLbl.numberOfLines = 2;
+    [self.simpleHUDView addSubview:self.simpleNextLbl];
+
+    self.simpleSpeedLbl = [[UILabel alloc] init];
+    self.simpleSpeedLbl.translatesAutoresizingMaskIntoConstraints = NO;
+    self.simpleSpeedLbl.font = [UIFont systemFontOfSize:20 weight:UIFontWeightBold];
+    self.simpleSpeedLbl.textColor = [UIColor colorWithWhite:0.65 alpha:1.0];
+    self.simpleSpeedLbl.textAlignment = NSTextAlignmentCenter;
+    [self.simpleHUDView addSubview:self.simpleSpeedLbl];
+
+    UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
+    [NSLayoutConstraint activateConstraints:@[
+        [self.simpleHUDView.topAnchor constraintEqualToAnchor:self.view.topAnchor],
+        [self.simpleHUDView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [self.simpleHUDView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [self.simpleHUDView.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
+
+        [self.simpleArrowImg.topAnchor constraintEqualToAnchor:safe.topAnchor constant:44],
+        [self.simpleArrowImg.centerXAnchor constraintEqualToAnchor:self.simpleHUDView.centerXAnchor],
+        [self.simpleArrowImg.widthAnchor constraintEqualToConstant:124],
+        [self.simpleArrowImg.heightAnchor constraintEqualToConstant:124],
+
+        [self.simpleDistLbl.topAnchor constraintEqualToAnchor:self.simpleArrowImg.bottomAnchor constant:16],
+        [self.simpleDistLbl.leadingAnchor constraintEqualToAnchor:self.simpleHUDView.leadingAnchor constant:20],
+        [self.simpleDistLbl.trailingAnchor constraintEqualToAnchor:self.simpleHUDView.trailingAnchor constant:-20],
+
+        [self.simpleStreetLbl.topAnchor constraintEqualToAnchor:self.simpleDistLbl.bottomAnchor constant:12],
+        [self.simpleStreetLbl.leadingAnchor constraintEqualToAnchor:self.simpleHUDView.leadingAnchor constant:20],
+        [self.simpleStreetLbl.trailingAnchor constraintEqualToAnchor:self.simpleHUDView.trailingAnchor constant:-20],
+
+        [self.simpleNextLbl.topAnchor constraintEqualToAnchor:self.simpleStreetLbl.bottomAnchor constant:24],
+        [self.simpleNextLbl.leadingAnchor constraintEqualToAnchor:self.simpleHUDView.leadingAnchor constant:20],
+        [self.simpleNextLbl.trailingAnchor constraintEqualToAnchor:self.simpleHUDView.trailingAnchor constant:-20],
+
+        [self.simpleSpeedLbl.topAnchor constraintEqualToAnchor:self.simpleNextLbl.bottomAnchor constant:16],
+        [self.simpleSpeedLbl.centerXAnchor constraintEqualToAnchor:self.simpleHUDView.centerXAnchor]
+    ]];
+}
+
 - (void)setupFloatingButtons {
     self.speedLbl = [[UILabel alloc] init];
     self.speedLbl.translatesAutoresizingMaskIntoConstraints = NO;
@@ -961,15 +574,35 @@ static NSString *MNGiant3LineArrow(NSString *bandEmoji) {
     self.speedLbl.numberOfLines = 2;
     self.speedLbl.layer.cornerRadius = 28;
     self.speedLbl.layer.borderWidth = 2.5;
-    self.speedLbl.layer.borderColor = [self emeraldColor].CGColor;
+    self.speedLbl.layer.borderColor = [self emerald].CGColor;
     self.speedLbl.layer.masksToBounds = YES;
     self.speedLbl.hidden = YES;
     [self.view addSubview:self.speedLbl];
 
+    self.hudModeBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.hudModeBtn.translatesAutoresizingMaskIntoConstraints = NO;
+    self.hudModeBtn.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
+    self.hudModeBtn.tintColor = [self emerald];
+    self.hudModeBtn.layer.cornerRadius = 22;
+    [self.hudModeBtn setImage:[UIImage systemImageNamed:@"rectangle.on.rectangle"] forState:UIControlStateNormal];
+    [self.hudModeBtn addTarget:self action:@selector(cycleHUDMode) forControlEvents:UIControlEventTouchUpInside];
+    self.hudModeBtn.hidden = YES;
+    [self.view addSubview:self.hudModeBtn];
+
+    self.stepsBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.stepsBtn.translatesAutoresizingMaskIntoConstraints = NO;
+    self.stepsBtn.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
+    self.stepsBtn.tintColor = [self emerald];
+    self.stepsBtn.layer.cornerRadius = 22;
+    [self.stepsBtn setImage:[UIImage systemImageNamed:@"list.bullet"] forState:UIControlStateNormal];
+    [self.stepsBtn addTarget:self action:@selector(showUpcomingTurnsSheet) forControlEvents:UIControlEventTouchUpInside];
+    self.stepsBtn.hidden = YES;
+    [self.view addSubview:self.stepsBtn];
+
     self.voiceBtn = [UIButton buttonWithType:UIButtonTypeSystem];
     self.voiceBtn.translatesAutoresizingMaskIntoConstraints = NO;
     self.voiceBtn.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
-    self.voiceBtn.tintColor = [self emeraldColor];
+    self.voiceBtn.tintColor = [self emerald];
     self.voiceBtn.layer.cornerRadius = 22;
     [self.voiceBtn setImage:[UIImage systemImageNamed:@"speaker.wave.2.fill"] forState:UIControlStateNormal];
     [self.voiceBtn addTarget:self action:@selector(toggleVoice) forControlEvents:UIControlEventTouchUpInside];
@@ -978,7 +611,7 @@ static NSString *MNGiant3LineArrow(NSString *bandEmoji) {
     UIButton *locBtn = [UIButton buttonWithType:UIButtonTypeSystem];
     locBtn.translatesAutoresizingMaskIntoConstraints = NO;
     locBtn.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
-    locBtn.tintColor = [self emeraldColor];
+    locBtn.tintColor = [self emerald];
     locBtn.layer.cornerRadius = 22;
     [locBtn setImage:[UIImage systemImageNamed:@"location.fill"] forState:UIControlStateNormal];
     [locBtn addTarget:self action:@selector(recenterMap) forControlEvents:UIControlEventTouchUpInside];
@@ -986,14 +619,25 @@ static NSString *MNGiant3LineArrow(NSString *bandEmoji) {
 
     self.spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleLarge];
     self.spinner.translatesAutoresizingMaskIntoConstraints = NO;
-    self.spinner.color = [self emeraldColor];
+    self.spinner.color = [self emerald];
     self.spinner.hidesWhenStopped = YES;
     [self.view addSubview:self.spinner];
+
+    self.statusToastLbl = [[UILabel alloc] init];
+    self.statusToastLbl.translatesAutoresizingMaskIntoConstraints = NO;
+    self.statusToastLbl.backgroundColor = [UIColor colorWithWhite:0.08 alpha:0.86];
+    self.statusToastLbl.textColor = [UIColor whiteColor];
+    self.statusToastLbl.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
+    self.statusToastLbl.textAlignment = NSTextAlignmentCenter;
+    self.statusToastLbl.layer.cornerRadius = 16;
+    self.statusToastLbl.layer.masksToBounds = YES;
+    self.statusToastLbl.hidden = YES;
+    [self.view addSubview:self.statusToastLbl];
 
     UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
     [NSLayoutConstraint activateConstraints:@[
         [locBtn.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-16],
-        [locBtn.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-185],
+        [locBtn.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-195],
         [locBtn.widthAnchor constraintEqualToConstant:44],
         [locBtn.heightAnchor constraintEqualToConstant:44],
 
@@ -1002,18 +646,43 @@ static NSString *MNGiant3LineArrow(NSString *bandEmoji) {
         [self.voiceBtn.widthAnchor constraintEqualToConstant:44],
         [self.voiceBtn.heightAnchor constraintEqualToConstant:44],
 
+        [self.stepsBtn.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-16],
+        [self.stepsBtn.bottomAnchor constraintEqualToAnchor:self.voiceBtn.topAnchor constant:-10],
+        [self.stepsBtn.widthAnchor constraintEqualToConstant:44],
+        [self.stepsBtn.heightAnchor constraintEqualToConstant:44],
+
+        [self.hudModeBtn.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-16],
+        [self.hudModeBtn.bottomAnchor constraintEqualToAnchor:self.stepsBtn.topAnchor constant:-10],
+        [self.hudModeBtn.widthAnchor constraintEqualToConstant:44],
+        [self.hudModeBtn.heightAnchor constraintEqualToConstant:44],
+
         [self.speedLbl.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:16],
-        [self.speedLbl.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-185],
+        [self.speedLbl.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-195],
         [self.speedLbl.widthAnchor constraintEqualToConstant:56],
         [self.speedLbl.heightAnchor constraintEqualToConstant:56],
 
         [self.spinner.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
-        [self.spinner.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor]
+        [self.spinner.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor],
+
+        [self.statusToastLbl.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
+        [self.statusToastLbl.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-120],
+        [self.statusToastLbl.heightAnchor constraintEqualToConstant:34],
+        [self.statusToastLbl.widthAnchor constraintLessThanOrEqualToConstant:320]
     ]];
 }
 
+- (void)showToast:(NSString *)msg {
+    self.statusToastLbl.text = [NSString stringWithFormat:@"  %@  ", msg];
+    self.statusToastLbl.hidden = NO;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if ([self.statusToastLbl.text containsString:msg]) {
+            self.statusToastLbl.hidden = YES;
+        }
+    });
+}
+
 // ============================================================================
-// Saved Places (1-Tap Chips for Wife)
+// Saved 1-Tap Places
 // ============================================================================
 - (NSArray<NSDictionary *> *)savedPlaces {
     return [[NSUserDefaults standardUserDefaults] arrayForKey:@"minavi.saved.v1"] ?: @[];
@@ -1026,8 +695,7 @@ static NSString *MNGiant3LineArrow(NSString *bandEmoji) {
     for (NSInteger i = 0; i < (NSInteger)list.count; i++) {
         NSDictionary *item = list[i];
         UIButton *chip = [UIButton buttonWithType:UIButtonTypeSystem];
-        NSString *title = [NSString stringWithFormat:@"⭐ %@", item[@"name"] ?: @"Địa điểm"];
-        [chip setTitle:title forState:UIControlStateNormal];
+        [chip setTitle:[NSString stringWithFormat:@"⭐ %@", item[@"name"] ?: @"Địa điểm"] forState:UIControlStateNormal];
         [chip setTitleColor:[UIColor labelColor] forState:UIControlStateNormal];
         chip.titleLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
         chip.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
@@ -1050,7 +718,7 @@ static NSString *MNGiant3LineArrow(NSString *bandEmoji) {
     if (sender.tag >= 0 && sender.tag < (NSInteger)list.count) {
         NSDictionary *d = list[sender.tag];
         CLLocationCoordinate2D c = CLLocationCoordinate2DMake([d[@"lat"] doubleValue], [d[@"lng"] doubleValue]);
-        [self calculateRouteTo:c name:d[@"name"] autoStart:NO];
+        [self calculateRouteTo:c name:d[@"name"] waypoints:@[] autoStart:NO];
     }
 }
 
@@ -1072,25 +740,26 @@ static NSString *MNGiant3LineArrow(NSString *bandEmoji) {
 }
 
 - (void)onSavePlaceTapped {
-    if (self.destName.length == 0) return;
+    if (!self.activeRoute) return;
     UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"Lưu địa điểm 1 chạm"
                                                                 message:@"Đặt tên dễ nhớ (VD: Nhà mình, Công ty, Chợ...)"
                                                          preferredStyle:UIAlertControllerStyleAlert];
-    [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) { tf.text = self.destName; }];
+    [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) { tf.text = self.activeRoute.destinationName; }];
     [ac addAction:[UIAlertAction actionWithTitle:@"Lưu" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
         NSString *nm = ac.textFields.firstObject.text;
-        if (nm.length == 0) nm = self.destName;
+        if (nm.length == 0) nm = self.activeRoute.destinationName;
         NSMutableArray *list = [[self savedPlaces] mutableCopy];
-        [list insertObject:@{@"name": nm, @"lat": @(self.destCoord.latitude), @"lng": @(self.destCoord.longitude)} atIndex:0];
+        [list insertObject:@{@"name": nm, @"lat": @(self.activeRoute.destinationCoord.latitude), @"lng": @(self.activeRoute.destinationCoord.longitude)} atIndex:0];
         [[NSUserDefaults standardUserDefaults] setObject:list forKey:@"minavi.saved.v1"];
         [self reloadSavedChips];
+        [self showToast:[NSString stringWithFormat:@"Đã lưu '%@'", nm]];
     }]];
     [ac addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:ac animated:YES completion:nil];
 }
 
 // ============================================================================
-// Search, Paste & Google Maps Share Handling
+// Search, Paste & Waiting for Real GPS Fix on Google Maps Share
 // ============================================================================
 - (void)onSearchTextChanged {
     NSString *q = [self.searchField.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
@@ -1117,24 +786,22 @@ static NSString *MNGiant3LineArrow(NSString *bandEmoji) {
     [self.suggestTable reloadData];
 }
 
-- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    return self.suggestions.count;
-}
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return self.suggestions.count; }
 
-- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)ip {
     UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"c"];
     if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"c"];
-    MKLocalSearchCompletion *item = self.suggestions[indexPath.row];
+    MKLocalSearchCompletion *item = self.suggestions[ip.row];
     cell.textLabel.text = item.title;
     cell.detailTextLabel.text = item.subtitle;
     cell.imageView.image = [UIImage systemImageNamed:@"mappin.circle.fill"];
-    cell.imageView.tintColor = [self emeraldColor];
+    cell.imageView.tintColor = [self emerald];
     return cell;
 }
 
-- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
-    [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    MKLocalSearchCompletion *item = self.suggestions[indexPath.row];
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)ip {
+    [tableView deselectRowAtIndexPath:ip animated:YES];
+    MKLocalSearchCompletion *item = self.suggestions[ip.row];
     self.suggestTable.hidden = YES;
     [self.searchField resignFirstResponder];
     self.searchField.text = item.title;
@@ -1145,7 +812,7 @@ static NSString *MNGiant3LineArrow(NSString *bandEmoji) {
         [self.spinner stopAnimating];
         MKMapItem *first = resp.mapItems.firstObject;
         if (first) {
-            [self calculateRouteTo:first.placemark.coordinate name:(first.name ?: item.title) autoStart:NO];
+            [self calculateRouteTo:first.placemark.coordinate name:(first.name ?: item.title) waypoints:@[] autoStart:NO];
         }
     }];
 }
@@ -1165,170 +832,134 @@ static NSString *MNGiant3LineArrow(NSString *bandEmoji) {
     if (self.isNavigating) [self stopNavigation];
     [self.searchField resignFirstResponder];
     self.suggestTable.hidden = YES;
-    [self.spinner startAnimating];
 
+    // FIX #2: NEVER route from fake District 1 coordinates if GPS hasn't locked yet!
+    if (!self.userLocation) {
+        self.pendingShareText = text;
+        self.pendingShareAutoStart = autoStart;
+        [self.spinner startAnimating];
+        [self showToast:@"Đang chốt vị trí GPS hiện tại..."];
+        [self.locManager requestAlwaysAuthorization];
+        [self.locManager startUpdatingLocation];
+        [self.gpsWaitTimer invalidate];
+        self.gpsWaitTimer = [NSTimer scheduledTimerWithTimeInterval:6.0 target:self selector:@selector(onGPSWaitTimeout) userInfo:nil repeats:NO];
+        return;
+    }
+
+    [self processResolvedShareText:text autoStart:autoStart];
+}
+
+- (void)onGPSWaitTimeout {
+    if (self.pendingShareText.length > 0 && !self.userLocation) {
+        [self.spinner stopAnimating];
+        self.pendingShareText = nil;
+        [self showAlert:@"Chưa lấy được GPS hiện tại"
+                message:@"Vui lòng bật Dịch vụ định vị (Location) cho MiNavi trong Cài đặt iPhone hoặc bước ra chỗ thoáng sóng GPS rồi thử lại."];
+    }
+}
+
+- (void)processResolvedShareText:(NSString *)text autoStart:(BOOL)autoStart {
+    [self.spinner startAnimating];
     BOOL hasLoc = (self.userLocation != nil);
     CLLocationCoordinate2D center = hasLoc ? self.userLocation.coordinate : CLLocationCoordinate2DMake(10.776889, 106.700806);
 
-    [MNGoogleShareResolver resolveText:text nearCenter:center hasCenter:hasLoc completion:^(NSString *name, CLLocationCoordinate2D coord, NSNumber *modeHint, NSError *error) {
+    [MNRoutingService resolveSharedText:text nearCenter:center hasCenter:hasLoc completion:^(MNResolvedShare *res, NSError *err) {
         [self.spinner stopAnimating];
-        if (error || !CLLocationCoordinate2DIsValid(coord)) {
-            [self showAlert:@"Không tìm được điểm đến" message:(error.localizedDescription ?: @"Vui lòng kiểm tra lại địa chỉ hoặc đường link.")];
+        if (err || !res) {
+            [self showAlert:@"Không đọc được điểm đến" message:(err.localizedDescription ?: @"Vui lòng kiểm tra lại link Google Maps.")];
             return;
         }
-        if (modeHint != nil) {
-            self.transportMode = (MNTransportMode)modeHint.integerValue;
+        if (res.modeHint != nil) {
+            self.transportMode = (MNTransportMode)res.modeHint.integerValue;
             self.modeControl.selectedSegmentIndex = self.transportMode;
         }
-        self.searchField.text = name;
-        [self calculateRouteTo:coord name:name autoStart:autoStart];
+        self.searchField.text = res.destinationName;
+        BOOL shouldAuto = autoStart && [MNSettings shared].autoStartOnGoogleShare;
+        [self calculateRouteTo:res.destinationCoord name:res.destinationName waypoints:res.waypoints autoStart:shouldAuto];
     }];
 }
 
 - (void)onModeChanged {
     self.transportMode = (MNTransportMode)self.modeControl.selectedSegmentIndex;
-    if (self.destName.length > 0) {
-        [self calculateRouteTo:self.destCoord name:self.destName autoStart:NO];
+    if (self.activeRoute) {
+        [self calculateRouteTo:self.activeRoute.destinationCoord name:self.activeRoute.destinationName waypoints:self.activeWaypoints autoStart:NO];
     }
 }
 
 // ============================================================================
-// Motorbike-Safe Routing & Turn-by-Turn Engine
+// Route Calculation & Active Turn-by-Turn Multi-Milestone Engine
 // ============================================================================
-- (BOOL)routeHasRestrictedExpressway:(MKRoute *)route {
-    NSArray<NSString *> *restricted = @[@"cao tốc", @"đường cao tốc", @"ct0", @"ct1", @"ct2", @"ct.", @"expressway", @"hầm thủ thiêm", @"hầm vượt sông sài gòn"];
-    NSString *rn = route.name.lowercaseString ?: @"";
-    for (NSString *kw in restricted) {
-        if ([rn containsString:kw]) return YES;
+- (void)calculateRouteTo:(CLLocationCoordinate2D)dest name:(NSString *)name waypoints:(NSArray<CLLocation *> *)waypoints autoStart:(BOOL)autoStart {
+    if (!self.userLocation) {
+        [self showAlert:@"Đang chờ GPS" message:@"Chưa xác định được vị trí hiện tại của iPhone. Vui lòng bật quyền Vị trí."];
+        return;
     }
-    for (MKRouteStep *st in route.steps) {
-        NSString *ins = st.instructions.lowercaseString ?: @"";
-        for (NSString *kw in restricted) {
-            if ([ins containsString:kw]) return YES;
-        }
-    }
-    return NO;
-}
-
-- (void)calculateRouteTo:(CLLocationCoordinate2D)dest name:(NSString *)name autoStart:(BOOL)autoStart {
-    CLLocationCoordinate2D orig = self.userLocation
-        ? self.userLocation.coordinate
-        : CLLocationCoordinate2DMake(10.776889, 106.700806);
-
-    MKDirectionsRequest *req = [[MKDirectionsRequest alloc] init];
-    req.source = [[MKMapItem alloc] initWithPlacemark:[[MKPlacemark alloc] initWithCoordinate:orig]];
-    req.destination = [[MKMapItem alloc] initWithPlacemark:[[MKPlacemark alloc] initWithCoordinate:dest]];
-    req.requestsAlternateRoutes = YES;
-
-    if (self.transportMode == MNTransportWalking) {
-        req.transportType = MKDirectionsTransportTypeWalking;
-    } else {
-        req.transportType = MKDirectionsTransportTypeAutomobile;
-        if (self.transportMode == MNTransportMotorbike) {
-            if (@available(iOS 16.0, *)) {
-                req.highwayPreference = MKDirectionsRoutePreferenceAvoid;
-                req.tollPreference = MKDirectionsRoutePreferenceAvoid;
-            }
-        }
-    }
-
+    self.activeWaypoints = waypoints ?: @[];
     [self.spinner startAnimating];
-    [[[MKDirections alloc] initWithRequest:req] calculateDirectionsWithCompletionHandler:^(MKDirectionsResponse *resp, NSError *err) {
+
+    [MNRoutingService calculateRouteFrom:self.userLocation.coordinate
+                                      to:dest
+                         destinationName:name
+                               waypoints:self.activeWaypoints
+                               transport:self.transportMode
+                              completion:^(MNCalculatedRoute *route, NSError *err) {
         [self.spinner stopAnimating];
-        if (resp.routes.count == 0) {
-            [self showAlert:@"Không tìm thấy đường đi" message:(err.localizedDescription ?: @"Không thể tính lộ trình tới điểm này.")];
+        if (err || !route) {
+            [self showAlert:@"Không tính được đường đi" message:(err.localizedDescription ?: @"Vui lòng kiểm tra kết nối mạng.")];
             return;
         }
-
-        MKRoute *chosen = resp.routes.firstObject;
-        if (self.transportMode == MNTransportMotorbike) {
-            for (MKRoute *cand in resp.routes) {
-                if (![self routeHasRestrictedExpressway:cand]) {
-                    chosen = cand;
-                    break;
-                }
-            }
-        }
-
-        self.destName = name;
-        self.destCoord = dest;
-        self.totalDistance = chosen.distance;
-        self.totalTime = (self.transportMode == MNTransportMotorbike) ? MAX(60.0, chosen.expectedTravelTime * 0.92) : chosen.expectedTravelTime;
-
-        NSMutableArray<MNNavStep *> *built = [NSMutableArray array];
-        NSArray<MKRouteStep *> *rawSteps = chosen.steps;
-        for (NSInteger i = 0; i < (NSInteger)rawSteps.count; i++) {
-            MKRouteStep *rs = rawSteps[i];
-            if (rs.instructions.length == 0 && rs.distance < 15.0) continue;
-            MNNavStep *ns = [[MNNavStep alloc] init];
-            ns.instruction = rs.instructions.length > 0 ? rs.instructions : @"Tiếp tục đi thẳng";
-            ns.streetName = MNExtractStreet(ns.instruction);
-            ns.distance = rs.distance;
-
-            NSString *em, *sym, *act; BOOL arr = NO;
-            MNParseManeuver(ns.instruction, (i == (NSInteger)rawSteps.count - 1), &em, &sym, &act, &arr);
-            ns.bandEmoji = em; ns.sfSymbol = sym; ns.shortAction = act; ns.isArrival = arr;
-
-            NSUInteger ptCount = rs.polyline.pointCount;
-            if (ptCount > 0) {
-                CLLocationCoordinate2D lastPt;
-                [rs.polyline getCoordinates:&lastPt range:NSMakeRange(ptCount - 1, 1)];
-                ns.targetCoord = lastPt;
-            } else {
-                ns.targetCoord = dest;
-            }
-            [built addObject:ns];
-        }
-
-        if (!built.lastObject.isArrival) {
-            MNNavStep *fin = [[MNNavStep alloc] init];
-            fin.instruction = [NSString stringWithFormat:@"Đến nơi: %@", name];
-            fin.streetName = name;
-            fin.bandEmoji = @"🏁"; fin.sfSymbol = @"flag.checkered"; fin.shortAction = @"Đến nơi";
-            fin.distance = 0; fin.targetCoord = dest; fin.isArrival = YES;
-            [built addObject:fin];
-        }
-        self.steps = built;
-
-        [self.mapView removeOverlays:self.mapView.overlays];
-        self.activePolyline = chosen.polyline;
-        [self.mapView addOverlay:self.activePolyline level:MKOverlayLevelAboveRoads];
-
-        NSMutableArray *toRemove = [NSMutableArray array];
-        for (id<MKAnnotation> ann in self.mapView.annotations) {
-            if (![ann isKindOfClass:[MKUserLocation class]]) [toRemove addObject:ann];
-        }
-        [self.mapView removeAnnotations:toRemove];
-        MKPointAnnotation *pin = [[MKPointAnnotation alloc] init];
-        pin.coordinate = dest;
-        pin.title = name;
-        [self.mapView addAnnotation:pin];
-
-        [self.mapView setVisibleMapRect:chosen.polyline.boundingMapRect
-                            edgePadding:UIEdgeInsetsMake(185, 45, 220, 45)
-                               animated:YES];
-
-        self.previewTitleLbl.text = name;
-        NSString *badge = (self.transportMode == MNTransportMotorbike) ? @" • Né cao tốc" : @"";
-        self.previewMetaLbl.text = [NSString stringWithFormat:@"%@  •  %@%@", MNFormatETA(self.totalTime), MNFormatDistance(self.totalDistance), badge];
-        self.previewCard.hidden = NO;
-
-        if (autoStart) {
-            [self startRealNavigation];
-        }
+        [self applyCalculatedRoute:route autoStart:autoStart];
     }];
 }
 
+- (void)applyCalculatedRoute:(MNCalculatedRoute *)route autoStart:(BOOL)autoStart {
+    self.activeRoute = route;
+    self.activeManeuverIdx = 0;
+    self.lastMatchedVertex = 0;
+    [self.firedMilestones removeAllObjects];
+
+    [self.mapView removeOverlays:self.mapView.overlays];
+    if (route.polyline) {
+        [self.mapView addOverlay:route.polyline level:MKOverlayLevelAboveRoads];
+        [self.mapView setVisibleMapRect:route.polyline.boundingMapRect
+                            edgePadding:UIEdgeInsetsMake(185, 45, 230, 45)
+                               animated:YES];
+    }
+
+    NSMutableArray *toRemove = [NSMutableArray array];
+    for (id<MKAnnotation> ann in self.mapView.annotations) {
+        if (![ann isKindOfClass:[MKUserLocation class]]) [toRemove addObject:ann];
+    }
+    [self.mapView removeAnnotations:toRemove];
+    MKPointAnnotation *pin = [[MKPointAnnotation alloc] init];
+    pin.coordinate = route.destinationCoord;
+    pin.title = route.destinationName;
+    [self.mapView addAnnotation:pin];
+
+    self.previewTitleLbl.text = route.destinationName;
+    self.previewMetaLbl.text = [NSString stringWithFormat:@"%@  •  %@  (%lu khúc cua)",
+                                MNFormatETA(route.expectedTime),
+                                MNFormatDistance(route.totalDistance),
+                                (unsigned long)MAX(0, (NSInteger)route.maneuvers.count - 1)];
+    NSString *wpInfo = (self.activeWaypoints.count > 0) ? [NSString stringWithFormat:@" • Bám %lu điểm Google", (unsigned long)self.activeWaypoints.count] : @"";
+    self.previewEngineLbl.text = [NSString stringWithFormat:@"Nguồn: %@%@", route.engineName, wpInfo];
+    self.previewCard.hidden = NO;
+
+    if (autoStart) {
+        [self startRealNavigation];
+    }
+}
+
 - (void)startRealNavigation {
-    if (self.steps.count == 0) return;
+    if (!self.activeRoute || self.activeRoute.maneuvers.count == 0) return;
     [self.simTimer invalidate];
     self.simTimer = nil;
     self.isSimulating = NO;
     self.isNavigating = YES;
-    self.currentStepIdx = (self.steps.count > 1 && self.steps[0].distance < 25.0) ? 1 : 0;
-    self.announcedPrep = NO;
-    self.announcedNow = NO;
+    self.activeManeuverIdx = 0;
+    self.lastMatchedVertex = 0;
     self.offRouteStrikes = 0;
+    [self.firedMilestones removeAllObjects];
 
     self.locManager.allowsBackgroundLocationUpdates = YES;
     self.locManager.pausesLocationUpdatesAutomatically = NO;
@@ -1337,44 +968,45 @@ static NSString *MNGiant3LineArrow(NSString *bandEmoji) {
     self.searchPanel.hidden = YES;
     self.suggestTable.hidden = YES;
     self.previewCard.hidden = YES;
-    self.navTopHUD.hidden = NO;
     self.navBottomBar.hidden = NO;
     self.speedLbl.hidden = NO;
+    self.hudModeBtn.hidden = NO;
+    self.stepsBtn.hidden = NO;
+    [self applyAppearanceFromSettings];
 
-    MNNavStep *st = self.steps[self.currentStepIdx];
-    [self refreshHUDWithStep:st dist:st.distance remainDist:self.totalDistance remainTime:self.totalTime];
+    MNManeuver *m0 = self.activeRoute.maneuvers[0];
+    MNManeuver *m1 = (self.activeRoute.maneuvers.count > 1) ? self.activeRoute.maneuvers[1] : nil;
+    double d0 = m0.distanceFromStart;
+    double between = m1 ? MAX(0, m1.distanceFromStart - m0.distanceFromStart) : 0;
+    NSString *sum = [NSString stringWithFormat:@"Còn %@ • %@", MNFormatDistance(self.activeRoute.totalDistance), MNFormatETA(self.activeRoute.expectedTime)];
 
-    NSString *sum = [NSString stringWithFormat:@"Còn %@ • %@", MNFormatDistance(self.totalDistance), MNFormatETA(self.totalTime)];
-    [[MNNotificationManager shared] pushStep:st distance:st.distance summary:sum urgent:NO force:YES];
-    [[MNNotificationManager shared] speak:[NSString stringWithFormat:@"Bắt đầu dẫn đường đến %@. %@", self.destName, st.instruction]];
+    [self refreshHUDWithManeuver:m0 nextTurn:m1 distToTurn:d0 remainDist:self.activeRoute.totalDistance remainTime:self.activeRoute.expectedTime];
+    [[MNNotificationManager shared] pushManeuver:m0 nextTurn:m1 distToNextTurn:d0 distBetweenNext:between remainSummary:sum speedKmh:self.currentSpeedKmh urgent:NO force:YES];
+    [[MNNotificationManager shared] speak:[NSString stringWithFormat:@"Bắt đầu dẫn đường đến %@. Còn %@ nữa, %@", self.activeRoute.destinationName, MNFormatDistance(d0), m0.instruction]];
 }
 
 - (void)startSimulation {
-    if (!self.activePolyline || self.steps.count == 0) return;
+    if (!self.activeRoute || self.activeRoute.allCoords.count < 2) return;
     [self startRealNavigation];
     self.isSimulating = YES;
     self.locManager.allowsBackgroundLocationUpdates = NO;
 
-    NSUInteger count = self.activePolyline.pointCount;
-    CLLocationCoordinate2D *pts = malloc(sizeof(CLLocationCoordinate2D) * count);
-    [self.activePolyline getCoordinates:pts range:NSMakeRange(0, count)];
     NSMutableArray<CLLocation *> *dense = [NSMutableArray array];
-    for (NSUInteger i = 0; i + 1 < count; i++) {
-        CLLocation *la = [[CLLocation alloc] initWithLatitude:pts[i].latitude longitude:pts[i].longitude];
-        CLLocation *lb = [[CLLocation alloc] initWithLatitude:pts[i+1].latitude longitude:pts[i+1].longitude];
+    NSArray<CLLocation *> *pts = self.activeRoute.allCoords;
+    for (NSUInteger i = 0; i + 1 < pts.count; i++) {
+        CLLocation *la = pts[i], *lb = pts[i + 1];
         double d = [la distanceFromLocation:lb];
-        NSInteger segs = MAX(1, (NSInteger)ceil(d / 18.0));
+        NSInteger segs = MAX(1, (NSInteger)ceil(d / 16.0));
         for (NSInteger s = 0; s < segs; s++) {
             double t = (double)s / (double)segs;
-            double lat = pts[i].latitude + (pts[i+1].latitude - pts[i].latitude) * t;
-            double lng = pts[i].longitude + (pts[i+1].longitude - pts[i].longitude) * t;
+            double lat = la.coordinate.latitude + (lb.coordinate.latitude - la.coordinate.latitude) * t;
+            double lng = la.coordinate.longitude + (lb.coordinate.longitude - la.coordinate.longitude) * t;
             [dense addObject:[[CLLocation alloc] initWithCoordinate:CLLocationCoordinate2DMake(lat, lng) altitude:5 horizontalAccuracy:5 verticalAccuracy:5 course:0 speed:10.0 timestamp:[NSDate date]]];
         }
     }
-    free(pts);
     self.simLocations = dense;
     self.simIdx = 0;
-    self.simTimer = [NSTimer scheduledTimerWithTimeInterval:0.85 target:self selector:@selector(onSimTick) userInfo:nil repeats:YES];
+    self.simTimer = [NSTimer scheduledTimerWithTimeInterval:0.75 target:self selector:@selector(onSimTick) userInfo:nil repeats:YES];
 }
 
 - (void)onSimTick {
@@ -1385,8 +1017,9 @@ static NSString *MNGiant3LineArrow(NSString *bandEmoji) {
     }
     CLLocation *loc = self.simLocations[self.simIdx++];
     self.userLocation = loc;
+    self.currentSpeedKmh = 36;
     self.speedLbl.text = @"36\nkm/h";
-    [self updateNavigationAtLocation:loc];
+    [self processNavigationAtLocation:loc];
 }
 
 - (void)stopNavigation {
@@ -1400,17 +1033,19 @@ static NSString *MNGiant3LineArrow(NSString *bandEmoji) {
     [[MNNotificationManager shared] clearAlerts];
 
     self.navTopHUD.hidden = YES;
+    self.simpleHUDView.hidden = YES;
     self.navBottomBar.hidden = YES;
     self.speedLbl.hidden = YES;
+    self.hudModeBtn.hidden = YES;
+    self.stepsBtn.hidden = YES;
     self.searchPanel.hidden = NO;
-    self.previewCard.hidden = (self.steps.count == 0);
+    self.previewCard.hidden = (self.activeRoute == nil);
 }
 
 - (void)clearRoute {
     [self stopNavigation];
-    self.steps = nil;
-    self.destName = nil;
-    self.activePolyline = nil;
+    self.activeRoute = nil;
+    self.activeWaypoints = @[];
     [self.mapView removeOverlays:self.mapView.overlays];
     NSMutableArray *toRemove = [NSMutableArray array];
     for (id<MKAnnotation> ann in self.mapView.annotations) {
@@ -1420,85 +1055,180 @@ static NSString *MNGiant3LineArrow(NSString *bandEmoji) {
     self.previewCard.hidden = YES;
 }
 
-- (void)refreshHUDWithStep:(MNNavStep *)step dist:(CLLocationDistance)dist remainDist:(CLLocationDistance)remDist remainTime:(NSTimeInterval)remTime {
-    self.hudArrowImg.image = [UIImage systemImageNamed:step.sfSymbol];
-    self.hudDistLbl.text = self.isSimulating
-        ? [NSString stringWithFormat:@"%@ (MÔ PHỎNG)", MNFormatDistance(dist)]
-        : MNFormatDistance(dist);
-    self.hudStreetLbl.text = step.streetName;
+- (void)refreshHUDWithManeuver:(MNManeuver *)m nextTurn:(MNManeuver *)nxt distToTurn:(CLLocationDistance)dist remainDist:(CLLocationDistance)remDist remainTime:(NSTimeInterval)remTime {
+    NSString *dStr = MNFormatDistance(dist);
+    NSString *street = [MNSettings shared].shortenStreetPrefix ? MNShortenStreet(m.streetName) : m.streetName;
 
-    if (self.currentStepIdx + 1 < (NSInteger)self.steps.count) {
-        MNNavStep *nxt = self.steps[self.currentStepIdx + 1];
-        self.hudNextLbl.text = [NSString stringWithFormat:@"Tiếp theo: %@ %@", nxt.bandEmoji, nxt.streetName];
-    } else {
-        self.hudNextLbl.text = @"Sắp tới điểm đích";
-    }
+    // Standard Map HUD
+    self.hudArrowImg.image = [UIImage systemImageNamed:m.sfSymbol];
+    self.hudDistLbl.text = self.isSimulating ? [NSString stringWithFormat:@"%@ (THỬ)", dStr] : dStr;
+    self.hudStreetLbl.text = [NSString stringWithFormat:@"%@ • %@", m.shortAction, street];
+    self.hudNextLbl.text = nxt
+        ? [NSString stringWithFormat:@"Tiếp theo: %@ %@ (%@)", nxt.bandEmoji, nxt.shortAction, MNShortenStreet(nxt.streetName)]
+        : @"Sắp tới điểm đích";
 
+    // Simple Big-Text HUD
+    self.simpleArrowImg.image = [UIImage systemImageNamed:m.sfSymbol];
+    self.simpleDistLbl.text = dStr;
+    self.simpleStreetLbl.text = [NSString stringWithFormat:@"%@\n%@", m.shortAction.uppercaseString, street];
+    self.simpleNextLbl.text = self.hudNextLbl.text;
+    self.simpleSpeedLbl.text = [NSString stringWithFormat:@"Tốc độ: %ld km/h • Đang đồng bộ đồng hồ", (long)self.currentSpeedKmh];
+
+    // Bottom Bar
     self.navEtaLbl.text = MNFormatETA(remTime);
-    self.navRemainLbl.text = [NSString stringWithFormat:@"Còn %@ • Đang đồng bộ Mi Band 9", MNFormatDistance(remDist)];
+    self.navRemainLbl.text = [NSString stringWithFormat:@"Còn %@ • %@", MNFormatDistance(remDist), self.activeRoute.engineName];
 }
 
-- (void)updateNavigationAtLocation:(CLLocation *)loc {
-    if (!self.isNavigating || self.steps.count == 0) return;
+// ============================================================================
+// Core Accurate Polyline Progress + Dynamic Multi-Milestone Alert Loop
+// ============================================================================
+- (void)processNavigationAtLocation:(CLLocation *)loc {
+    if (!self.isNavigating || !self.activeRoute || self.activeRoute.maneuvers.count == 0) return;
 
-    MKMapCamera *cam = [MKMapCamera cameraLookingAtCenterCoordinate:loc.coordinate
-                                                       fromDistance:650
-                                                              pitch:45
-                                                            heading:(loc.course >= 0 ? loc.course : self.mapView.camera.heading)];
-    [self.mapView setCamera:cam animated:YES];
+    // 1. Update camera on Map 3D
+    if ([MNSettings shared].phoneHUDMode != MNPhoneHUDSimpleBigText) {
+        MKMapCamera *cam = [MKMapCamera cameraLookingAtCenterCoordinate:loc.coordinate
+                                                           fromDistance:620
+                                                                  pitch:45
+                                                                heading:(loc.course >= 0 ? loc.course : self.mapView.camera.heading)];
+        [self.mapView setCamera:cam animated:YES];
+    }
 
-    CLLocation *destLoc = [[CLLocation alloc] initWithLatitude:self.destCoord.latitude longitude:self.destCoord.longitude];
-    CLLocationDistance distToDest = [loc distanceFromLocation:destLoc];
-    if (distToDest <= 28.0) {
-        MNNavStep *fin = self.steps.lastObject;
-        [[MNNotificationManager shared] pushStep:fin distance:0 summary:nil urgent:YES force:YES];
-        [[MNNotificationManager shared] speak:[NSString stringWithFormat:@"Bạn đã đến nơi: %@", self.destName]];
+    // 2. Project GPS accurately onto flattened road polyline
+    CLLocationDistance progress = 0, offRoute = 0;
+    NSInteger bestVertex = self.lastMatchedVertex;
+    [self.activeRoute projectLocation:loc
+                       nearVertexHint:self.lastMatchedVertex
+                    outProgressMeters:&progress
+                    outOffRouteMeters:&offRoute
+                        outBestVertex:&bestVertex];
+    self.lastMatchedVertex = bestVertex;
+
+    // 3. Check Arrival
+    CLLocation *destLoc = [[CLLocation alloc] initWithLatitude:self.activeRoute.destinationCoord.latitude longitude:self.activeRoute.destinationCoord.longitude];
+    double directDestDist = [loc distanceFromLocation:destLoc];
+    double remDist = MAX(0.0, self.activeRoute.totalDistance - progress);
+    if (directDestDist <= 28.0 || remDist <= 22.0) {
+        MNManeuver *fin = self.activeRoute.maneuvers.lastObject;
+        [[MNNotificationManager shared] pushManeuver:fin nextTurn:nil distToNextTurn:0 distBetweenNext:0 remainSummary:nil speedKmh:self.currentSpeedKmh urgent:YES force:YES];
+        [[MNNotificationManager shared] speak:[NSString stringWithFormat:@"Bạn đã đến nơi: %@", self.activeRoute.destinationName]];
         [self stopNavigation];
         return;
     }
 
-    MNNavStep *step = self.steps[self.currentStepIdx];
-    CLLocation *turnLoc = [[CLLocation alloc] initWithLatitude:step.targetCoord.latitude longitude:step.targetCoord.longitude];
-    CLLocationDistance distToTurn = [loc distanceFromLocation:turnLoc];
-
-    CLLocationDistance future = 0;
-    for (NSInteger i = self.currentStepIdx + 1; i < (NSInteger)self.steps.count; i++) {
-        future += self.steps[i].distance;
+    // 4. Off-Route Detection & Automatic Rerouting (real GPS only)
+    if (!self.isSimulating && !self.isRerouting) {
+        if (offRoute > 55.0) {
+            self.offRouteStrikes++;
+            if (self.offRouteStrikes >= 3 && [[NSDate date] timeIntervalSinceDate:self.lastRerouteDate] > 12.0) {
+                [self triggerAutoRerouteAtLocation:loc];
+                return;
+            }
+        } else {
+            self.offRouteStrikes = 0;
+        }
     }
-    CLLocationDistance remDist = distToTurn + future;
+
+    // 5. Find exact upcoming maneuver ahead of `progress` (ZERO off-by-one!)
+    NSInteger newIdx = self.activeManeuverIdx;
+    while (newIdx + 1 < (NSInteger)self.activeRoute.maneuvers.count &&
+           self.activeRoute.maneuvers[newIdx].distanceFromStart <= progress + 12.0) {
+        newIdx++;
+    }
+
+    BOOL justPassedTurn = (newIdx != self.activeManeuverIdx);
+    self.activeManeuverIdx = newIdx;
+    MNManeuver *cur = self.activeRoute.maneuvers[newIdx];
+    MNManeuver *nxt = (newIdx + 1 < (NSInteger)self.activeRoute.maneuvers.count) ? self.activeRoute.maneuvers[newIdx + 1] : nil;
+
+    double distToTurn = MAX(0.0, cur.distanceFromStart - progress);
+    double distBetween = nxt ? MAX(0.0, nxt.distanceFromStart - cur.distanceFromStart) : 0;
     double spd = (loc.speed > 1.5) ? loc.speed : (self.transportMode == MNTransportMotorbike ? 8.5 : 10.5);
     NSTimeInterval remTime = remDist / MAX(4.0, spd);
     NSString *sum = [NSString stringWithFormat:@"Còn %@ • %@", MNFormatDistance(remDist), MNFormatETA(remTime)];
 
-    [self refreshHUDWithStep:step dist:distToTurn remainDist:remDist remainTime:remTime];
+    [self refreshHUDWithManeuver:cur nextTurn:nxt distToTurn:distToTurn remainDist:remDist remainTime:remTime];
 
-    double prepDist = (self.transportMode == MNTransportMotorbike) ? 220.0 : (self.transportMode == MNTransportCar ? 380.0 : 80.0);
-    double immDist = (self.transportMode == MNTransportMotorbike) ? 55.0 : (self.transportMode == MNTransportCar ? 90.0 : 25.0);
+    MNSettings *cfg = [MNSettings shared];
+    NSArray<NSNumber *> *milestonesDesc = [cfg enabledAlertDistancesDescending]; // e.g. @[300, 200, 100, 50]
+    double maxMilestone = [milestonesDesc.firstObject doubleValue];
+    double minMilestone = [milestonesDesc.lastObject doubleValue];
 
-    if (distToTurn <= 22.0 && self.currentStepIdx + 1 < (NSInteger)self.steps.count) {
-        self.currentStepIdx++;
-        self.announcedPrep = NO;
-        self.announcedNow = NO;
-        MNNavStep *nextSt = self.steps[self.currentStepIdx];
-        CLLocation *nl = [[CLLocation alloc] initWithLatitude:nextSt.targetCoord.latitude longitude:nextSt.targetCoord.longitude];
-        CLLocationDistance nd = [loc distanceFromLocation:nl];
-        if (nd > prepDist + 30.0) {
-            [[MNNotificationManager shared] pushStep:nextSt distance:nd summary:sum urgent:NO force:NO];
+    if (justPassedTurn) {
+        [self.firedMilestones removeAllObjects];
+        // Optional: Reassure immediately after completing a turn if next turn is far away
+        if (cfg.announceAfterTurn && distToTurn > maxMilestone + 60.0) {
+            [[MNNotificationManager shared] pushManeuver:cur nextTurn:nxt distToNextTurn:distToTurn distBetweenNext:distBetween remainSummary:sum speedKmh:self.currentSpeedKmh urgent:NO force:NO];
         }
-        return;
     }
 
-    if (!self.announcedPrep && distToTurn <= prepDist && distToTurn > immDist) {
-        self.announcedPrep = YES;
-        [[MNNotificationManager shared] pushStep:step distance:distToTurn summary:sum urgent:NO force:NO];
-        [[MNNotificationManager shared] speak:[NSString stringWithFormat:@"Còn %@ nữa, %@", MNFormatDistance(distToTurn), step.instruction]];
+    // 6. Dynamic Multi-Milestone Triggering: Pick tightest enabled milestone M where distToTurn <= M + 15m!
+    NSNumber *milestoneToFire = nil;
+    for (NSNumber *mNum in milestonesDesc.reverseObjectEnumerator) { // ascending: 30, 50, 100, 200, 300, 500
+        double mVal = mNum.doubleValue;
+        if (distToTurn <= mVal + 15.0) {
+            if (![self.firedMilestones containsObject:mNum]) {
+                milestoneToFire = mNum;
+            }
+            break; // Always pick the tightest matching milestone so short roads never double-fire!
+        }
     }
 
-    if (!self.announcedNow && distToTurn <= immDist) {
-        self.announcedNow = YES;
-        [[MNNotificationManager shared] pushStep:step distance:distToTurn summary:nil urgent:YES force:YES];
-        [[MNNotificationManager shared] speak:step.instruction];
+    if (milestoneToFire != nil) {
+        double firedVal = milestoneToFire.doubleValue;
+        // Mark this milestone AND all larger milestones as fired for this maneuver
+        for (NSNumber *mNum in milestonesDesc) {
+            if (mNum.doubleValue >= firedVal) {
+                [self.firedMilestones addObject:mNum];
+            }
+        }
+        BOOL isUrgent = (firedVal <= MAX(50.0, minMilestone));
+        [[MNNotificationManager shared] pushManeuver:cur
+                                            nextTurn:nxt
+                                      distToNextTurn:distToTurn
+                                     distBetweenNext:distBetween
+                                       remainSummary:sum
+                                            speedKmh:self.currentSpeedKmh
+                                              urgent:isUrgent
+                                               force:isUrgent];
+        NSString *spoken = isUrgent
+            ? cur.instruction
+            : [NSString stringWithFormat:@"Còn %@ nữa, %@", MNFormatDistance(distToTurn), cur.instruction];
+        [[MNNotificationManager shared] speak:spoken];
     }
+}
+
+- (void)triggerAutoRerouteAtLocation:(CLLocation *)loc {
+    self.isRerouting = YES;
+    self.offRouteStrikes = 0;
+    self.lastRerouteDate = [NSDate date];
+
+    [[MNNotificationManager shared] pushRawTitle:@"🔄 Đang tìm lại đường..." body:@"Bạn vừa đi lệch lộ trình cũ" delay:0];
+    [[MNNotificationManager shared] speak:@"Đang tính lại đường mới"];
+
+    [MNRoutingService calculateRouteFrom:loc.coordinate
+                                      to:self.activeRoute.destinationCoord
+                         destinationName:self.activeRoute.destinationName
+                               waypoints:@[]
+                               transport:self.transportMode
+                              completion:^(MNCalculatedRoute *newRoute, NSError *err) {
+        self.isRerouting = NO;
+        if (newRoute && self.isNavigating) {
+            self.activeRoute = newRoute;
+            self.activeManeuverIdx = 0;
+            self.lastMatchedVertex = 0;
+            [self.firedMilestones removeAllObjects];
+
+            [self.mapView removeOverlays:self.mapView.overlays];
+            if (newRoute.polyline) [self.mapView addOverlay:newRoute.polyline level:MKOverlayLevelAboveRoads];
+
+            MNManeuver *m0 = newRoute.maneuvers.firstObject;
+            if (m0) {
+                NSString *sum = [NSString stringWithFormat:@"Còn %@ • %@", MNFormatDistance(newRoute.totalDistance), MNFormatETA(newRoute.expectedTime)];
+                [[MNNotificationManager shared] pushManeuver:m0 nextTurn:nil distToNextTurn:m0.distanceFromStart distBetweenNext:0 remainSummary:sum speedKmh:self.currentSpeedKmh urgent:NO force:YES];
+            }
+        }
+    }];
 }
 
 // ============================================================================
@@ -1506,29 +1236,40 @@ static NSString *MNGiant3LineArrow(NSString *bandEmoji) {
 // ============================================================================
 - (void)locationManager:(CLLocationManager *)manager didUpdateLocations:(NSArray<CLLocation *> *)locations {
     CLLocation *latest = locations.lastObject;
-    if (!latest || latest.horizontalAccuracy < 0 || latest.horizontalAccuracy > 70) return;
+    if (!latest || latest.horizontalAccuracy < 0 || latest.horizontalAccuracy > 80) return;
     if (self.isSimulating) return;
 
     BOOL firstFix = (self.userLocation == nil);
     self.userLocation = latest;
     self.completer.region = MKCoordinateRegionMakeWithDistance(latest.coordinate, 35000, 35000);
 
-    if (firstFix && !self.activePolyline) {
+    // If a Google Maps Share link was waiting for real GPS lock, process it IMMEDIATELY now!
+    if (self.pendingShareText.length > 0) {
+        NSString *pText = self.pendingShareText;
+        BOOL pAuto = self.pendingShareAutoStart;
+        self.pendingShareText = nil;
+        [self.gpsWaitTimer invalidate];
+        self.gpsWaitTimer = nil;
+        [self processResolvedShareText:pText autoStart:pAuto];
+        return;
+    }
+
+    if (firstFix && !self.activeRoute) {
         [self.mapView setRegion:MKCoordinateRegionMakeWithDistance(latest.coordinate, 2000, 2000) animated:YES];
     }
 
-    NSInteger kmh = (latest.speed > 0.5) ? (NSInteger)round(latest.speed * 3.6) : 0;
-    self.speedLbl.text = [NSString stringWithFormat:@"%ld\nkm/h", (long)kmh];
+    self.currentSpeedKmh = (latest.speed > 0.5) ? (NSInteger)round(latest.speed * 3.6) : 0;
+    self.speedLbl.text = [NSString stringWithFormat:@"%ld\nkm/h", (long)self.currentSpeedKmh];
 
     if (self.isNavigating) {
-        [self updateNavigationAtLocation:latest];
+        [self processNavigationAtLocation:latest];
     }
 }
 
 - (MKOverlayRenderer *)mapView:(MKMapView *)mapView rendererForOverlay:(id<MKOverlay>)overlay {
     if ([overlay isKindOfClass:[MKPolyline class]]) {
         MKPolylineRenderer *r = [[MKPolylineRenderer alloc] initWithPolyline:(MKPolyline *)overlay];
-        r.strokeColor = [self emeraldColor];
+        r.strokeColor = [self emerald];
         r.lineWidth = 7.0;
         r.lineCap = kCGLineCapRound;
         r.lineJoin = kCGLineJoinRound;
@@ -1538,14 +1279,26 @@ static NSString *MNGiant3LineArrow(NSString *bandEmoji) {
 }
 
 // ============================================================================
-// Controls & Mi Band 9 Setup Dialog
+// Buttons, Settings Modal & Upcoming Turns List
 // ============================================================================
+- (void)refreshVoiceButtonIcon {
+    BOOL on = [MNSettings shared].voiceEnabled;
+    [self.voiceBtn setImage:[UIImage systemImageNamed:(on ? @"speaker.wave.2.fill" : @"speaker.slash.fill")] forState:UIControlStateNormal];
+    self.voiceBtn.tintColor = on ? [self emerald] : [UIColor secondaryLabelColor];
+}
+
 - (void)toggleVoice {
-    MNNotificationManager *m = [MNNotificationManager shared];
-    m.voiceMuted = !m.voiceMuted;
-    NSString *ic = m.voiceMuted ? @"speaker.slash.fill" : @"speaker.wave.2.fill";
-    [self.voiceBtn setImage:[UIImage systemImageNamed:ic] forState:UIControlStateNormal];
-    self.voiceBtn.tintColor = m.voiceMuted ? [UIColor secondaryLabelColor] : [self emeraldColor];
+    MNSettings *cfg = [MNSettings shared];
+    cfg.voiceEnabled = !cfg.voiceEnabled;
+    [self refreshVoiceButtonIcon];
+    [self showToast:(cfg.voiceEnabled ? @"Đã bật giọng đọc tiếng Việt" : @"Đã tắt giọng đọc")];
+}
+
+- (void)cycleHUDMode {
+    MNSettings *cfg = [MNSettings shared];
+    cfg.phoneHUDMode = (MNPhoneHUDMode)((cfg.phoneHUDMode + 1) % 3);
+    [self applyAppearanceFromSettings];
+    [self showToast:[cfg phoneHUDTitle:cfg.phoneHUDMode]];
 }
 
 - (void)recenterMap {
@@ -1554,49 +1307,31 @@ static NSString *MNGiant3LineArrow(NSString *bandEmoji) {
     }
 }
 
-- (void)openMiBandHelp {
-    NSInteger curStyle = [[NSUserDefaults standardUserDefaults] integerForKey:@"minavi.arrow_style"];
-    NSArray<NSString *> *styleNames = @[@"Khổng lồ 3 dòng (To nhất)", @"Cụm 3 mũi tên màu (⬅️⬅️⬅️)", @"Tiêu chuẩn gọn"];
-    NSString *curStyleName = styleNames[(curStyle >= 0 && curStyle < 3) ? curStyle : 0];
+- (void)openFullSettings {
+    MNSettingsViewController *vc = [[MNSettingsViewController alloc] init];
+    __weak typeof(self) weakSelf = self;
+    vc.onSettingsChanged = ^{
+        [weakSelf applyAppearanceFromSettings];
+    };
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
+    [self presentViewController:nav animated:YES completion:nil];
+}
 
-    NSString *msg = [NSString stringWithFormat:
-        @"Kiểu mũi tên hiện tại: %@\n\n"
-        @"1️⃣ Mở Mi Fitness (hoặc Huawei Health) → Thiết bị → Thông báo ứng dụng → BẬT mục 'Khác (Other)'.\n"
-        @"2️⃣ Cài đặt iPhone → MiNavi → Vị trí → chọn 'Luôn luôn'.\n"
-        @"3️⃣ Trong Google Maps bấm 'Chia sẻ chỉ đường' → chạm 'MiNavi Chỉ đường'!", curStyleName];
-
-    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"Thiết lập Đồng hồ & Cỡ mũi tên"
-                                                                message:msg
-                                                         preferredStyle:UIAlertControllerStyleActionSheet];
-    [ac addAction:[UIAlertAction actionWithTitle:@"🔔 Rung thử mũi tên lên đồng hồ (sau 2 giây)" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-        [[MNNotificationManager shared] requestPermission];
-        NSInteger st = [[NSUserDefaults standardUserDefaults] integerForKey:@"minavi.arrow_style"];
-        NSString *t = @"⬅️⬅️ 40M • RẼ TRÁI";
-        NSString *b = @"　 ／\n◀━━━━\n　 ＼\nĐ. Lê Lợi";
-        if (st == 1) {
-            t = @"⬅️⬅️⬅️  40M";
-            b = @"RẼ TRÁI NGAY\nĐ. Lê Lợi\nCòn 1.8 km • 5 phút";
-        } else if (st == 2) {
-            t = @"⬅️ RẼ TRÁI (40M)";
-            b = @"Đ. Lê Lợi\nCòn 1.8 km • 5 phút";
-        }
-        [[MNNotificationManager shared] pushRawTitle:t body:b delay:2.0];
-    }]];
-    [ac addAction:[UIAlertAction actionWithTitle:@"⬆️ Kiểu 1: Mũi tên Khổng lồ 3 dòng (Khuyên dùng)" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-        [[NSUserDefaults standardUserDefaults] setInteger:0 forKey:@"minavi.arrow_style"];
-    }]];
-    [ac addAction:[UIAlertAction actionWithTitle:@"⬅️⬅️⬅️ Kiểu 2: Cụm 3 mũi tên màu đậm" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-        [[NSUserDefaults standardUserDefaults] setInteger:1 forKey:@"minavi.arrow_style"];
-    }]];
-    [ac addAction:[UIAlertAction actionWithTitle:@"⬅️ Kiểu 3: Gọn nhẹ tiêu chuẩn" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-        [[NSUserDefaults standardUserDefaults] setInteger:2 forKey:@"minavi.arrow_style"];
-    }]];
-    [ac addAction:[UIAlertAction actionWithTitle:@"⚙️ Mở Cài đặt quyền iPhone" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-        NSURL *u = [NSURL URLWithString:UIApplicationOpenSettingsURLString];
-        if (u) [[UIApplication sharedApplication] openURL:u options:@{} completionHandler:nil];
-    }]];
-    [ac addAction:[UIAlertAction actionWithTitle:@"Đóng" style:UIAlertActionStyleCancel handler:nil]];
-    ac.popoverPresentationController.sourceView = self.view;
+- (void)showUpcomingTurnsSheet {
+    if (!self.activeRoute || self.activeRoute.maneuvers.count == 0) return;
+    NSMutableString *txt = [NSMutableString string];
+    NSInteger startIdx = self.isNavigating ? self.activeManeuverIdx : 0;
+    double prevDist = (startIdx > 0) ? self.activeRoute.maneuvers[startIdx - 1].distanceFromStart : 0;
+    for (NSInteger i = startIdx; i < (NSInteger)self.activeRoute.maneuvers.count; i++) {
+        MNManeuver *m = self.activeRoute.maneuvers[i];
+        double segD = MAX(0, m.distanceFromStart - prevDist);
+        prevDist = m.distanceFromStart;
+        [txt appendFormat:@"%ld. %@ (%@) %@\n", (long)(i - startIdx + 1), m.bandEmoji, MNFormatDistance(segD), m.instruction];
+    }
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"Các ngã rẽ (%@)", self.activeRoute.engineName]
+                                                                message:txt
+                                                         preferredStyle:UIAlertControllerStyleAlert];
+    [ac addAction:[UIAlertAction actionWithTitle:@"Đóng" style:UIAlertActionStyleDefault handler:nil]];
     [self presentViewController:ac animated:YES completion:nil];
 }
 
@@ -1609,7 +1344,7 @@ static NSString *MNGiant3LineArrow(NSString *bandEmoji) {
 @end
 
 // ============================================================================
-// App Delegate & Entry Point (Supports minavi://share?payload=... from Google Maps)
+// App Delegate & Entry Point
 // ============================================================================
 @interface MNAppDelegate : UIResponder <UIApplicationDelegate>
 @property (nonatomic, strong) UIWindow *window;
@@ -1619,6 +1354,7 @@ static NSString *MNGiant3LineArrow(NSString *bandEmoji) {
 @implementation MNAppDelegate
 
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions {
+    [MNSettings shared];
     [MNNotificationManager shared];
     self.window = [[UIWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
     self.mainVC = [[MNMainViewController alloc] init];

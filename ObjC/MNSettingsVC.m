@@ -1,0 +1,341 @@
+#import "MNSettingsVC.h"
+
+@interface MNSettingsViewController ()
+@property (nonatomic, strong) UILabel *previewTitleLbl;
+@property (nonatomic, strong) UILabel *previewBodyLbl;
+@end
+
+@implementation MNSettingsViewController
+
+- (instancetype)init {
+    return [super initWithStyle:UITableViewStyleInsetGrouped];
+}
+
+- (UIColor *)emerald {
+    return [UIColor colorWithRed:0.082 green:0.502 blue:0.239 alpha:1.0];
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"Cài đặt hiển thị & Đồng hồ";
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Xong"
+                                                                              style:UIBarButtonItemStyleDone
+                                                                             target:self
+                                                                             action:@selector(closeSelf)];
+    self.navigationItem.rightBarButtonItem.tintColor = [self emerald];
+    [self setupLiveWatchPreviewHeader];
+    [self refreshPreview];
+}
+
+- (void)closeSelf {
+    if (self.onSettingsChanged) self.onSettingsChanged();
+    [self dismissViewControllerAnimated:YES completion:nil];
+}
+
+- (void)setupLiveWatchPreviewHeader {
+    UIView *hdr = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 212)];
+
+    UIView *watchBox = [[UIView alloc] init];
+    watchBox.translatesAutoresizingMaskIntoConstraints = NO;
+    watchBox.backgroundColor = [UIColor colorWithRed:0.04 green:0.05 blue:0.07 alpha:1.0];
+    watchBox.layer.cornerRadius = 22;
+    watchBox.layer.borderWidth = 2.0;
+    watchBox.layer.borderColor = [UIColor colorWithWhite:0.25 alpha:1.0].CGColor;
+    [hdr addSubview:watchBox];
+
+    UILabel *badge = [[UILabel alloc] init];
+    badge.translatesAutoresizingMaskIntoConstraints = NO;
+    badge.text = @"⌚ XEM TRƯỚC TRÊN MẶT ĐỒNG HỒ";
+    badge.font = [UIFont systemFontOfSize:10 weight:UIFontWeightBold];
+    badge.textColor = [UIColor colorWithRed:0.45 green:0.90 blue:0.60 alpha:1.0];
+    [watchBox addSubview:badge];
+
+    self.previewTitleLbl = [[UILabel alloc] init];
+    self.previewTitleLbl.translatesAutoresizingMaskIntoConstraints = NO;
+    self.previewTitleLbl.font = [UIFont systemFontOfSize:15 weight:UIFontWeightHeavy];
+    self.previewTitleLbl.textColor = [UIColor colorWithRed:1.0 green:0.84 blue:0.30 alpha:1.0];
+    self.previewTitleLbl.numberOfLines = 2;
+    [watchBox addSubview:self.previewTitleLbl];
+
+    self.previewBodyLbl = [[UILabel alloc] init];
+    self.previewBodyLbl.translatesAutoresizingMaskIntoConstraints = NO;
+    self.previewBodyLbl.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+    self.previewBodyLbl.textColor = [UIColor whiteColor];
+    self.previewBodyLbl.numberOfLines = 6;
+    [watchBox addSubview:self.previewBodyLbl];
+
+    UIButton *testBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    testBtn.translatesAutoresizingMaskIntoConstraints = NO;
+    testBtn.backgroundColor = [self emerald];
+    [testBtn setTitle:@"🔔 Rung thử kiểu này lên đồng hồ (2 giây)" forState:UIControlStateNormal];
+    [testBtn setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    testBtn.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightBold];
+    testBtn.layer.cornerRadius = 12;
+    [testBtn addTarget:self action:@selector(onTestWatch) forControlEvents:UIControlEventTouchUpInside];
+    [hdr addSubview:testBtn];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [watchBox.topAnchor constraintEqualToAnchor:hdr.topAnchor constant:12],
+        [watchBox.leadingAnchor constraintEqualToAnchor:hdr.leadingAnchor constant:20],
+        [watchBox.trailingAnchor constraintEqualToAnchor:hdr.trailingAnchor constant:-20],
+        [watchBox.heightAnchor constraintEqualToConstant:138],
+
+        [badge.topAnchor constraintEqualToAnchor:watchBox.topAnchor constant:10],
+        [badge.leadingAnchor constraintEqualToAnchor:watchBox.leadingAnchor constant:14],
+
+        [self.previewTitleLbl.topAnchor constraintEqualToAnchor:badge.bottomAnchor constant:4],
+        [self.previewTitleLbl.leadingAnchor constraintEqualToAnchor:watchBox.leadingAnchor constant:14],
+        [self.previewTitleLbl.trailingAnchor constraintEqualToAnchor:watchBox.trailingAnchor constant:-14],
+
+        [self.previewBodyLbl.topAnchor constraintEqualToAnchor:self.previewTitleLbl.bottomAnchor constant:4],
+        [self.previewBodyLbl.leadingAnchor constraintEqualToAnchor:watchBox.leadingAnchor constant:14],
+        [self.previewBodyLbl.trailingAnchor constraintEqualToAnchor:watchBox.trailingAnchor constant:-14],
+
+        [testBtn.topAnchor constraintEqualToAnchor:watchBox.bottomAnchor constant:10],
+        [testBtn.leadingAnchor constraintEqualToAnchor:hdr.leadingAnchor constant:20],
+        [testBtn.trailingAnchor constraintEqualToAnchor:hdr.trailingAnchor constant:-20],
+        [testBtn.heightAnchor constraintEqualToConstant:44]
+    ]];
+
+    self.tableView.tableHeaderView = hdr;
+}
+
+- (void)refreshPreview {
+    MNManeuver *sample = [[MNManeuver alloc] init];
+    sample.bandEmoji = @"⬅️";
+    sample.shortAction = @"Rẽ trái";
+    sample.streetName = @"Đường Lê Lợi";
+    sample.instruction = @"Rẽ trái vào Đường Lê Lợi";
+
+    MNManeuver *nxt = [[MNManeuver alloc] init];
+    nxt.bandEmoji = @"➡️";
+    nxt.shortAction = @"Rẽ phải";
+    nxt.streetName = @"Đường Pasteur";
+
+    NSString *t = nil, *b = nil;
+    [[MNNotificationManager shared] buildCardForManeuver:sample
+                                                nextTurn:nxt
+                                          distToNextTurn:100.0
+                                         distBetweenNext:110.0
+                                           remainSummary:@"Còn 1.8 km • 5 phút"
+                                                speedKmh:35
+                                                  urgent:NO
+                                                outTitle:&t
+                                                 outBody:&b];
+    self.previewTitleLbl.text = t;
+    self.previewBodyLbl.text = b;
+}
+
+- (void)onTestWatch {
+    [[MNNotificationManager shared] requestPermission];
+    [[MNNotificationManager shared] sendLiveTestWithCurrentSettings];
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"Đã gửi tín hiệu thử!"
+                                                                message:@"Sau 2 giây đồng hồ Mi Band 9 / Huawei Band 11 sẽ rung và hiển thị đúng mẫu ở khung xem trước."
+                                                         preferredStyle:UIAlertControllerStyleAlert];
+    [ac addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:ac animated:YES completion:nil];
+}
+
+#pragma mark - TableView Sections & Rows
+
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
+    return 5;
+}
+
+- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
+    switch (section) {
+        case 0: return @"1. Kiểu giao diện hiển thị trên Đồng hồ";
+        case 1: return @"2. Mốc khoảng cách báo trước ngã rẽ (chọn nhiều)";
+        case 2: return @"3. Chi tiết nội dung thẻ Đồng hồ";
+        case 3: return @"4. Giao diện iPhone & Giọng đọc";
+        case 4: return @"5. Đồng bộ Google Maps & Kết nối Đồng hồ";
+        default: return nil;
+    }
+}
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    switch (section) {
+        case 0: return 5;
+        case 1: return 6;
+        case 2: return 7;
+        case 3: return 6;
+        case 4: return 6;
+        default: return 0;
+    }
+}
+
+- (UISwitch *)makeSwitchWithTag:(NSInteger)tag isOn:(BOOL)on {
+    UISwitch *sw = [[UISwitch alloc] init];
+    sw.on = on;
+    sw.onTintColor = [self emerald];
+    sw.tag = tag;
+    [sw addTarget:self action:@selector(onSwitchChanged:) forControlEvents:UIControlEventValueChanged];
+    return sw;
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)ip {
+    MNSettings *cfg = [MNSettings shared];
+    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+    cell.tintColor = [self emerald];
+    cell.textLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
+    cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
+    cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+
+    if (ip.section == 0) {
+        MNWatchStyle st = (MNWatchStyle)ip.row;
+        cell.textLabel.text = [cfg watchStyleTitle:st];
+        cell.accessoryType = (cfg.watchStyle == st) ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+    } else if (ip.section == 1) {
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+        NSArray<NSString *> *labels = @[
+            @"Cách ngã rẽ 500m (Báo từ xa)",
+            @"Cách ngã rẽ 300m (Chuẩn bị sớm)",
+            @"Cách ngã rẽ 200m (Chuyển làn)",
+            @"Cách ngã rẽ 100m (Sắp rẽ)",
+            @"Cách ngã rẽ 50m (Rẽ ngay)",
+            @"Cách ngã rẽ 30m (Rẽ gấp trong hẻm)"
+        ];
+        BOOL vals[6] = {cfg.alert500m, cfg.alert300m, cfg.alert200m, cfg.alert100m, cfg.alert50m, cfg.alert30m};
+        cell.textLabel.text = labels[ip.row];
+        cell.accessoryView = [self makeSwitchWithTag:(100 + ip.row) isOn:vals[ip.row]];
+    } else if (ip.section == 2) {
+        if (ip.row < 6) {
+            cell.selectionStyle = UITableViewCellSelectionStyleNone;
+            NSArray<NSString *> *titles = @[
+                @"Hiển thị tên đường sắp rẽ vào",
+                @"Rút gọn 'Đường ' → 'Đ.' cho gọn màn hình",
+                @"Hiển thị Quãng đường & Giờ đến (ETA)",
+                @"Báo trước khúc cua kế tiếp (nếu < 150m)",
+                @"Báo hướng đi thẳng mới sau khi qua cua",
+                @"Hiển thị tốc độ hiện tại (km/h)"
+            ];
+            BOOL vals[6] = {cfg.showStreetName, cfg.shortenStreetPrefix, cfg.showETA, cfg.showNextTurnWhenClose, cfg.announceAfterTurn, cfg.showSpeedOnWatch};
+            cell.textLabel.text = titles[ip.row];
+            cell.accessoryView = [self makeSwitchWithTag:(200 + ip.row) isOn:vals[ip.row]];
+        } else {
+            cell.textLabel.text = @"Giãn cách chống lặp rung khi kẹt xe";
+            cell.detailTextLabel.text = [NSString stringWithFormat:@"Hiện tại: %ld giây (bấm để đổi 3s / 5s / 8s)", (long)cfg.cooldownSeconds];
+            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        }
+    } else if (ip.section == 3) {
+        if (ip.row < 3) {
+            MNPhoneHUDMode m = (MNPhoneHUDMode)ip.row;
+            cell.textLabel.text = [cfg phoneHUDTitle:m];
+            cell.accessoryType = (cfg.phoneHUDMode == m) ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+        } else if (ip.row == 3) {
+            cell.selectionStyle = UITableViewCellSelectionStyleNone;
+            cell.textLabel.text = @"Bật giọng đọc tiếng Việt (vi-VN)";
+            cell.accessoryView = [self makeSwitchWithTag:300 isOn:cfg.voiceEnabled];
+        } else if (ip.row == 4) {
+            NSArray<NSString *> *spds = @[@"Chậm (rõ từng chữ)", @"Vừa (mặc định)", @"Nhanh"];
+            cell.textLabel.text = @"Tốc độ giọng đọc tiếng Việt";
+            cell.detailTextLabel.text = spds[MIN(2, MAX(0, cfg.voiceSpeedLevel))];
+            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        } else {
+            cell.selectionStyle = UITableViewCellSelectionStyleNone;
+            cell.textLabel.text = @"Tự chạy dẫn đường khi nhận từ Google Maps";
+            cell.accessoryView = [self makeSwitchWithTag:301 isOn:cfg.autoStartOnGoogleShare];
+        }
+    } else if (ip.section == 4) {
+        if (ip.row < 3) {
+            MNRoutingSource s = (MNRoutingSource)ip.row;
+            cell.textLabel.text = [cfg routingSourceTitle:s];
+            cell.accessoryType = (cfg.routingSource == s) ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+        } else if (ip.row == 3) {
+            cell.textLabel.text = @"Google Maps API Key (Chuẩn 100% Xe máy)";
+            cell.detailTextLabel.text = cfg.googleAPIKey.length > 10 ? @"Đã nhập Key — Đang dùng Google Routes TWO_WHEELER" : @"Tuỳ chọn (bỏ trống để chạy miễn phí OSRM/Apple)";
+            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        } else if (ip.row == 4) {
+            cell.textLabel.text = @"Hướng dẫn bật thông báo Mi Fitness / Huawei Health";
+            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        } else {
+            cell.textLabel.text = @"Mở Cài đặt quyền Vị trí 'Luôn luôn' trên iPhone";
+            cell.textLabel.textColor = [self emerald];
+            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        }
+    }
+    return cell;
+}
+
+- (void)onSwitchChanged:(UISwitch *)sw {
+    MNSettings *cfg = [MNSettings shared];
+    switch (sw.tag) {
+        case 100: cfg.alert500m = sw.isOn; break;
+        case 101: cfg.alert300m = sw.isOn; break;
+        case 102: cfg.alert200m = sw.isOn; break;
+        case 103: cfg.alert100m = sw.isOn; break;
+        case 104: cfg.alert50m = sw.isOn; break;
+        case 105: cfg.alert30m = sw.isOn; break;
+        case 200: cfg.showStreetName = sw.isOn; break;
+        case 201: cfg.shortenStreetPrefix = sw.isOn; break;
+        case 202: cfg.showETA = sw.isOn; break;
+        case 203: cfg.showNextTurnWhenClose = sw.isOn; break;
+        case 204: cfg.announceAfterTurn = sw.isOn; break;
+        case 205: cfg.showSpeedOnWatch = sw.isOn; break;
+        case 300: cfg.voiceEnabled = sw.isOn; break;
+        case 301: cfg.autoStartOnGoogleShare = sw.isOn; break;
+    }
+    [self refreshPreview];
+    if (self.onSettingsChanged) self.onSettingsChanged();
+}
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)ip {
+    [tableView deselectRowAtIndexPath:ip animated:YES];
+    MNSettings *cfg = [MNSettings shared];
+
+    if (ip.section == 0) {
+        cfg.watchStyle = (MNWatchStyle)ip.row;
+        [self refreshPreview];
+        [tableView reloadSections:[NSIndexSet indexSetWithIndex:0] withRowAnimation:UITableViewRowAnimationNone];
+    } else if (ip.section == 2 && ip.row == 6) {
+        NSInteger next = (cfg.cooldownSeconds == 3) ? 5 : (cfg.cooldownSeconds == 5 ? 8 : 3);
+        cfg.cooldownSeconds = next;
+        [tableView reloadRowsAtIndexPaths:@[ip] withRowAnimation:UITableViewRowAnimationNone];
+    } else if (ip.section == 3) {
+        if (ip.row < 3) {
+            cfg.phoneHUDMode = (MNPhoneHUDMode)ip.row;
+            [tableView reloadSections:[NSIndexSet indexSetWithIndex:3] withRowAnimation:UITableViewRowAnimationNone];
+        } else if (ip.row == 4) {
+            cfg.voiceSpeedLevel = (cfg.voiceSpeedLevel + 1) % 3;
+            [tableView reloadRowsAtIndexPaths:@[ip] withRowAnimation:UITableViewRowAnimationNone];
+        }
+    } else if (ip.section == 4) {
+        if (ip.row < 3) {
+            cfg.routingSource = (MNRoutingSource)ip.row;
+            [tableView reloadSections:[NSIndexSet indexSetWithIndex:4] withRowAnimation:UITableViewRowAnimationNone];
+        } else if (ip.row == 3) {
+            UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"Google Maps Routes API Key"
+                                                                        message:@"Dán API Key có bật Routes API (Google tặng miễn phí $200/tháng) để dẫn đường chuẩn 100% chế độ Xe máy của Google Maps. Bỏ trống để dùng chế độ miễn phí không cần Key."
+                                                                 preferredStyle:UIAlertControllerStyleAlert];
+            [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
+                tf.placeholder = @"AIzaSy...";
+                tf.text = cfg.googleAPIKey;
+            }];
+            [ac addAction:[UIAlertAction actionWithTitle:@"Lưu" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+                cfg.googleAPIKey = ac.textFields.firstObject.text ?: @"";
+                [tableView reloadRowsAtIndexPaths:@[ip] withRowAnimation:UITableViewRowAnimationNone];
+            }]];
+            [ac addAction:[UIAlertAction actionWithTitle:@"Xoá Key" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
+                cfg.googleAPIKey = @"";
+                [tableView reloadRowsAtIndexPaths:@[ip] withRowAnimation:UITableViewRowAnimationNone];
+            }]];
+            [ac addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
+            [self presentViewController:ac animated:YES completion:nil];
+        } else if (ip.row == 4) {
+            NSString *guide =
+                @"• Với Xiaomi Mi Band 9: Mở Mi Fitness → Thiết bị → Thông báo ứng dụng → BẬT mục 'Khác (Other)'.\n\n"
+                @"• Với Huawei Band 11: Mở HUAWEI Health → Thiết bị → Thông báo → BẬT mục 'Khác (Other)'.\n\n"
+                @"• Chia sẻ từ Google Maps: Trong Google Maps bấm 'Chia sẻ chỉ đường' → chọn biểu tượng 'MiNavi Chỉ đường'!";
+            UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"Hướng dẫn kết nối" message:guide preferredStyle:UIAlertControllerStyleAlert];
+            [ac addAction:[UIAlertAction actionWithTitle:@"Đã hiểu" style:UIAlertActionStyleDefault handler:nil]];
+            [self presentViewController:ac animated:YES completion:nil];
+        } else if (ip.row == 5) {
+            NSURL *u = [NSURL URLWithString:UIApplicationOpenSettingsURLString];
+            if (u) [[UIApplication sharedApplication] openURL:u options:@{} completionHandler:nil];
+        }
+    }
+
+    if (self.onSettingsChanged) self.onSettingsChanged();
+}
+
+@end
