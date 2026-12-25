@@ -28,9 +28,9 @@
     }
 
     CLLocationCoordinate2D p = location.coordinate;
-    double bestOff = DBL_MAX;
-    double bestProg = 0;
-    NSInteger bestIdx = 0;
+    __block double bestOff = DBL_MAX;
+    __block double bestProg = 0;
+    __block NSInteger bestIdx = 0;
 
     // First scan a focused window around hintVertex (prevents jumping across overlapping loops/U-turns!)
     NSInteger winStart = MAX(0, hintVertex - 12);
