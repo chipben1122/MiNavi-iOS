@@ -117,8 +117,6 @@ NSString *MNBlockWhiteArrow(NSString *bandEmoji, BOOL useSquareBlock, BOOL rotat
         ];
     }
 
-    // Apply exact 90° Clockwise matrix rotation when Left-Wrist Motorbike mode is ON!
-    // (Skip rotating the Arrival map pin so the pin icon stays recognizable)
     if (rotateLeftWrist && ![bandEmoji isEqualToString:@"🏁"]) {
         NSInteger R = (NSInteger)grid.count;
         NSInteger C = (NSInteger)grid[0].count;
@@ -137,7 +135,6 @@ NSString *MNBlockWhiteArrow(NSString *bandEmoji, BOOL useSquareBlock, BOOL rotat
     NSString *blockGlyph = useSquareBlock ? @"■" : @"█";
     NSMutableArray<NSString *> *lines = [NSMutableArray arrayWithCapacity:grid.count];
     for (NSArray<NSString *> *row in grid) {
-        // Trim trailing empty cells so watch lines stay compact
         NSInteger lastNonEmpty = -1;
         for (NSInteger i = (NSInteger)row.count - 1; i >= 0; i--) {
             if (![row[i] isEqualToString:@"."]) {
@@ -176,7 +173,6 @@ NSString *MNGiant3LineArrow(NSString *bandEmoji, BOOL rotateLeftWrist) {
     return @"　 ▲\n　 ┃\n　 ┃";
 }
 
-// Priority-ordered Vietnamese + English maneuver text parser (explicit turns checked BEFORE lane hints!)
 void MNParseManeuverText(NSString *instruction, BOOL isLast, NSString **outEmoji, NSString **outSymbol, NSString **outAction, BOOL *outArrive) {
     NSString *s = instruction.lowercaseString ?: @"";
     *outArrive = NO;
@@ -190,7 +186,6 @@ void MNParseManeuverText(NSString *instruction, BOOL isLast, NSString **outEmoji
     if ([s containsString:@"vòng xuyến"] || [s containsString:@"bùng binh"] || [s containsString:@"roundabout"] || [s containsString:@"rotary"]) {
         *outEmoji = @"🔄"; *outSymbol = @"arrow.triangle.2.circlepath"; *outAction = @"Vào vòng xuyến"; return;
     }
-    // Check explicit sharp/turn keywords FIRST so "Giữ bên trái rồi rẽ phải" NEVER misclassifies as left!
     if ([s containsString:@"ngoặt gấp sang trái"] || [s containsString:@"sharp left"]) {
         *outEmoji = @"↙️"; *outSymbol = @"arrow.down.left"; *outAction = @"Ngoặt trái"; return;
     }
@@ -219,7 +214,7 @@ void MNParseManeuverText(NSString *instruction, BOOL isLast, NSString **outEmoji
 }
 
 // ============================================================================
-// MNSettings (SEAFNavi v2.2)
+// MNSettings (SEAFNavi v2.3 — Google Maps Logic & Zero km/h Clutter)
 // ============================================================================
 @implementation MNSettings
 
@@ -233,30 +228,28 @@ void MNParseManeuverText(NSString *instruction, BOOL isLast, NSString **outEmoji
 - (instancetype)init {
     if ((self = [super init])) {
         [[NSUserDefaults standardUserDefaults] registerDefaults:@{
-            @"seaf.v22.watchStyle": @(MNWatchStyleBlockWhite),
-            @"seaf.v22.watchWearMode": @(MNWatchWearNormal),
-            @"seaf.v22.powerMode": @(MNPowerModeAlwaysOn),
-            @"seaf.v22.mapTheme": @(MNMapThemeLight),
-            @"seaf.v22.simSpeedKmh": @(20),
-            @"seaf.v22.routingSource": @(MNRoutingSourceAuto),
-            @"seaf.v22.googleAPIKey": @"",
-            @"seaf.v22.alert500m": @(NO),
-            @"seaf.v22.alert300m": @(YES),
-            @"seaf.v22.alert200m": @(YES),
-            @"seaf.v22.alert100m": @(YES),
-            @"seaf.v22.alert50m": @(YES),
-            @"seaf.v22.alert30m": @(NO),
-            @"seaf.v22.onlyNotifyBeforeTurns": @(YES),
-            @"seaf.v22.showStreetName": @(YES),
-            @"seaf.v22.shortenStreet": @(YES),
-            @"seaf.v22.showETA": @(NO),
-            @"seaf.v22.showNextTurnClose": @(YES),
-            @"seaf.v22.announceAfterTurn": @(NO),
-            @"seaf.v22.showSpeedOnWatch": @(NO),
-            @"seaf.v22.cooldownSec": @(5),
-            @"seaf.v22.voiceEnabled": @(YES),
-            @"seaf.v22.voiceSpeed": @(1),
-            @"seaf.v22.autoStartShare": @(YES)
+            @"seaf.v23.watchStyle": @(MNWatchStyleBlockWhite),
+            @"seaf.v23.watchWearMode": @(MNWatchWearNormal),
+            @"seaf.v23.powerMode": @(MNPowerModeAlwaysOn),
+            @"seaf.v23.mapTheme": @(MNMapThemeLight),
+            @"seaf.v23.simSpeedKmh": @(20),
+            @"seaf.v23.routingSource": @(MNRoutingSourceAuto),
+            @"seaf.v23.googleAPIKey": @"",
+            @"seaf.v23.alert500m": @(NO),
+            @"seaf.v23.alert300m": @(YES),
+            @"seaf.v23.alert200m": @(YES),
+            @"seaf.v23.alert100m": @(YES),
+            @"seaf.v23.alert50m": @(YES),
+            @"seaf.v23.alert30m": @(NO),
+            @"seaf.v23.announceStraightAfterTurn": @(YES),
+            @"seaf.v23.showStreetName": @(YES),
+            @"seaf.v23.shortenStreet": @(YES),
+            @"seaf.v23.showETA": @(NO),
+            @"seaf.v23.showNextTurnClose": @(YES),
+            @"seaf.v23.cooldownSec": @(5),
+            @"seaf.v23.voiceEnabled": @(YES),
+            @"seaf.v23.voiceSpeed": @(1),
+            @"seaf.v23.autoStartShare": @(YES)
         }];
     }
     return self;
@@ -265,93 +258,87 @@ void MNParseManeuverText(NSString *instruction, BOOL isLast, NSString **outEmoji
 - (NSUserDefaults *)ud { return [NSUserDefaults standardUserDefaults]; }
 
 - (MNWatchStyle)watchStyle {
-    NSInteger v = [[self ud] integerForKey:@"seaf.v22.watchStyle"];
+    NSInteger v = [[self ud] integerForKey:@"seaf.v23.watchStyle"];
     if (v < 0 || v > MNWatchStyleMinimal) return MNWatchStyleBlockWhite;
     return (MNWatchStyle)v;
 }
-- (void)setWatchStyle:(MNWatchStyle)v { [[self ud] setInteger:v forKey:@"seaf.v22.watchStyle"]; }
+- (void)setWatchStyle:(MNWatchStyle)v { [[self ud] setInteger:v forKey:@"seaf.v23.watchStyle"]; }
 
 - (MNWatchWearMode)watchWearMode {
-    return ([[self ud] integerForKey:@"seaf.v22.watchWearMode"] == MNWatchWearLeftWrist) ? MNWatchWearLeftWrist : MNWatchWearNormal;
+    return ([[self ud] integerForKey:@"seaf.v23.watchWearMode"] == MNWatchWearLeftWrist) ? MNWatchWearLeftWrist : MNWatchWearNormal;
 }
-- (void)setWatchWearMode:(MNWatchWearMode)v { [[self ud] setInteger:v forKey:@"seaf.v22.watchWearMode"]; }
+- (void)setWatchWearMode:(MNWatchWearMode)v { [[self ud] setInteger:v forKey:@"seaf.v23.watchWearMode"]; }
 
 - (MNPowerMode)powerMode {
-    return ([[self ud] integerForKey:@"seaf.v22.powerMode"] == MNPowerModeBatterySaver) ? MNPowerModeBatterySaver : MNPowerModeAlwaysOn;
+    return ([[self ud] integerForKey:@"seaf.v23.powerMode"] == MNPowerModeBatterySaver) ? MNPowerModeBatterySaver : MNPowerModeAlwaysOn;
 }
-- (void)setPowerMode:(MNPowerMode)v { [[self ud] setInteger:v forKey:@"seaf.v22.powerMode"]; }
+- (void)setPowerMode:(MNPowerMode)v { [[self ud] setInteger:v forKey:@"seaf.v23.powerMode"]; }
 
 - (MNMapTheme)mapTheme {
-    return ([[self ud] integerForKey:@"seaf.v22.mapTheme"] == MNMapThemeDark) ? MNMapThemeDark : MNMapThemeLight;
+    return ([[self ud] integerForKey:@"seaf.v23.mapTheme"] == MNMapThemeDark) ? MNMapThemeDark : MNMapThemeLight;
 }
-- (void)setMapTheme:(MNMapTheme)v { [[self ud] setInteger:v forKey:@"seaf.v22.mapTheme"]; }
+- (void)setMapTheme:(MNMapTheme)v { [[self ud] setInteger:v forKey:@"seaf.v23.mapTheme"]; }
 
 - (NSInteger)simSpeedKmh {
-    NSInteger v = [[self ud] integerForKey:@"seaf.v22.simSpeedKmh"];
+    NSInteger v = [[self ud] integerForKey:@"seaf.v23.simSpeedKmh"];
     if (v != 10 && v != 20 && v != 35 && v != 55) return 20;
     return v;
 }
-- (void)setSimSpeedKmh:(NSInteger)v { [[self ud] setInteger:v forKey:@"seaf.v22.simSpeedKmh"]; }
+- (void)setSimSpeedKmh:(NSInteger)v { [[self ud] setInteger:v forKey:@"seaf.v23.simSpeedKmh"]; }
 
-- (MNRoutingSource)routingSource { return (MNRoutingSource)[[self ud] integerForKey:@"seaf.v22.routingSource"]; }
-- (void)setRoutingSource:(MNRoutingSource)v { [[self ud] setInteger:v forKey:@"seaf.v22.routingSource"]; }
+- (MNRoutingSource)routingSource { return (MNRoutingSource)[[self ud] integerForKey:@"seaf.v23.routingSource"]; }
+- (void)setRoutingSource:(MNRoutingSource)v { [[self ud] setInteger:v forKey:@"seaf.v23.routingSource"]; }
 
-- (NSString *)googleAPIKey { return [[self ud] stringForKey:@"seaf.v22.googleAPIKey"] ?: @""; }
-- (void)setGoogleAPIKey:(NSString *)v { [[self ud] setObject:(v ?: @"") forKey:@"seaf.v22.googleAPIKey"]; }
+- (NSString *)googleAPIKey { return [[self ud] stringForKey:@"seaf.v23.googleAPIKey"] ?: @""; }
+- (void)setGoogleAPIKey:(NSString *)v { [[self ud] setObject:(v ?: @"") forKey:@"seaf.v23.googleAPIKey"]; }
 
-- (BOOL)alert500m { return [[self ud] boolForKey:@"seaf.v22.alert500m"]; }
-- (void)setAlert500m:(BOOL)v { [[self ud] setBool:v forKey:@"seaf.v22.alert500m"]; }
+- (BOOL)alert500m { return [[self ud] boolForKey:@"seaf.v23.alert500m"]; }
+- (void)setAlert500m:(BOOL)v { [[self ud] setBool:v forKey:@"seaf.v23.alert500m"]; }
 
-- (BOOL)alert300m { return [[self ud] boolForKey:@"seaf.v22.alert300m"]; }
-- (void)setAlert300m:(BOOL)v { [[self ud] setBool:v forKey:@"seaf.v22.alert300m"]; }
+- (BOOL)alert300m { return [[self ud] boolForKey:@"seaf.v23.alert300m"]; }
+- (void)setAlert300m:(BOOL)v { [[self ud] setBool:v forKey:@"seaf.v23.alert300m"]; }
 
-- (BOOL)alert200m { return [[self ud] boolForKey:@"seaf.v22.alert200m"]; }
-- (void)setAlert200m:(BOOL)v { [[self ud] setBool:v forKey:@"seaf.v22.alert200m"]; }
+- (BOOL)alert200m { return [[self ud] boolForKey:@"seaf.v23.alert200m"]; }
+- (void)setAlert200m:(BOOL)v { [[self ud] setBool:v forKey:@"seaf.v23.alert200m"]; }
 
-- (BOOL)alert100m { return [[self ud] boolForKey:@"seaf.v22.alert100m"]; }
-- (void)setAlert100m:(BOOL)v { [[self ud] setBool:v forKey:@"seaf.v22.alert100m"]; }
+- (BOOL)alert100m { return [[self ud] boolForKey:@"seaf.v23.alert100m"]; }
+- (void)setAlert100m:(BOOL)v { [[self ud] setBool:v forKey:@"seaf.v23.alert100m"]; }
 
-- (BOOL)alert50m { return [[self ud] boolForKey:@"seaf.v22.alert50m"]; }
-- (void)setAlert50m:(BOOL)v { [[self ud] setBool:v forKey:@"seaf.v22.alert50m"]; }
+- (BOOL)alert50m { return [[self ud] boolForKey:@"seaf.v23.alert50m"]; }
+- (void)setAlert50m:(BOOL)v { [[self ud] setBool:v forKey:@"seaf.v23.alert50m"]; }
 
-- (BOOL)alert30m { return [[self ud] boolForKey:@"seaf.v22.alert30m"]; }
-- (void)setAlert30m:(BOOL)v { [[self ud] setBool:v forKey:@"seaf.v22.alert30m"]; }
+- (BOOL)alert30m { return [[self ud] boolForKey:@"seaf.v23.alert30m"]; }
+- (void)setAlert30m:(BOOL)v { [[self ud] setBool:v forKey:@"seaf.v23.alert30m"]; }
 
-- (BOOL)onlyNotifyBeforeTurns { return [[self ud] boolForKey:@"seaf.v22.onlyNotifyBeforeTurns"]; }
-- (void)setOnlyNotifyBeforeTurns:(BOOL)v { [[self ud] setBool:v forKey:@"seaf.v22.onlyNotifyBeforeTurns"]; }
+- (BOOL)announceStraightAfterTurn { return [[self ud] boolForKey:@"seaf.v23.announceStraightAfterTurn"]; }
+- (void)setAnnounceStraightAfterTurn:(BOOL)v { [[self ud] setBool:v forKey:@"seaf.v23.announceStraightAfterTurn"]; }
 
-- (BOOL)showStreetName { return [[self ud] boolForKey:@"seaf.v22.showStreetName"]; }
-- (void)setShowStreetName:(BOOL)v { [[self ud] setBool:v forKey:@"seaf.v22.showStreetName"]; }
+- (BOOL)showStreetName { return [[self ud] boolForKey:@"seaf.v23.showStreetName"]; }
+- (void)setShowStreetName:(BOOL)v { [[self ud] setBool:v forKey:@"seaf.v23.showStreetName"]; }
 
-- (BOOL)shortenStreetPrefix { return [[self ud] boolForKey:@"seaf.v22.shortenStreet"]; }
-- (void)setShortenStreetPrefix:(BOOL)v { [[self ud] setBool:v forKey:@"seaf.v22.shortenStreet"]; }
+- (BOOL)shortenStreetPrefix { return [[self ud] boolForKey:@"seaf.v23.shortenStreet"]; }
+- (void)setShortenStreetPrefix:(BOOL)v { [[self ud] setBool:v forKey:@"seaf.v23.shortenStreet"]; }
 
-- (BOOL)showETA { return [[self ud] boolForKey:@"seaf.v22.showETA"]; }
-- (void)setShowETA:(BOOL)v { [[self ud] setBool:v forKey:@"seaf.v22.showETA"]; }
+- (BOOL)showETA { return [[self ud] boolForKey:@"seaf.v23.showETA"]; }
+- (void)setShowETA:(BOOL)v { [[self ud] setBool:v forKey:@"seaf.v23.showETA"]; }
 
-- (BOOL)showNextTurnWhenClose { return [[self ud] boolForKey:@"seaf.v22.showNextTurnClose"]; }
-- (void)setShowNextTurnWhenClose:(BOOL)v { [[self ud] setBool:v forKey:@"seaf.v22.showNextTurnClose"]; }
-
-- (BOOL)announceAfterTurn { return [[self ud] boolForKey:@"seaf.v22.announceAfterTurn"]; }
-- (void)setAnnounceAfterTurn:(BOOL)v { [[self ud] setBool:v forKey:@"seaf.v22.announceAfterTurn"]; }
-
-- (BOOL)showSpeedOnWatch { return [[self ud] boolForKey:@"seaf.v22.showSpeedOnWatch"]; }
-- (void)setShowSpeedOnWatch:(BOOL)v { [[self ud] setBool:v forKey:@"seaf.v22.showSpeedOnWatch"]; }
+- (BOOL)showNextTurnWhenClose { return [[self ud] boolForKey:@"seaf.v23.showNextTurnClose"]; }
+- (void)setShowNextTurnWhenClose:(BOOL)v { [[self ud] setBool:v forKey:@"seaf.v23.showNextTurnClose"]; }
 
 - (NSInteger)cooldownSeconds {
-    NSInteger c = [[self ud] integerForKey:@"seaf.v22.cooldownSec"];
+    NSInteger c = [[self ud] integerForKey:@"seaf.v23.cooldownSec"];
     return (c >= 2 && c <= 20) ? c : 5;
 }
-- (void)setCooldownSeconds:(NSInteger)v { [[self ud] setInteger:v forKey:@"seaf.v22.cooldownSec"]; }
+- (void)setCooldownSeconds:(NSInteger)v { [[self ud] setInteger:v forKey:@"seaf.v23.cooldownSec"]; }
 
-- (BOOL)voiceEnabled { return [[self ud] boolForKey:@"seaf.v22.voiceEnabled"]; }
-- (void)setVoiceEnabled:(BOOL)v { [[self ud] setBool:v forKey:@"seaf.v22.voiceEnabled"]; }
+- (BOOL)voiceEnabled { return [[self ud] boolForKey:@"seaf.v23.voiceEnabled"]; }
+- (void)setVoiceEnabled:(BOOL)v { [[self ud] setBool:v forKey:@"seaf.v23.voiceEnabled"]; }
 
-- (NSInteger)voiceSpeedLevel { return [[self ud] integerForKey:@"seaf.v22.voiceSpeed"]; }
-- (void)setVoiceSpeedLevel:(NSInteger)v { [[self ud] setInteger:v forKey:@"seaf.v22.voiceSpeed"]; }
+- (NSInteger)voiceSpeedLevel { return [[self ud] integerForKey:@"seaf.v23.voiceSpeed"]; }
+- (void)setVoiceSpeedLevel:(NSInteger)v { [[self ud] setInteger:v forKey:@"seaf.v23.voiceSpeed"]; }
 
-- (BOOL)autoStartOnGoogleShare { return [[self ud] boolForKey:@"seaf.v22.autoStartShare"]; }
-- (void)setAutoStartOnGoogleShare:(BOOL)v { [[self ud] setBool:v forKey:@"seaf.v22.autoStartShare"]; }
+- (BOOL)autoStartOnGoogleShare { return [[self ud] boolForKey:@"seaf.v23.autoStartShare"]; }
+- (void)setAutoStartOnGoogleShare:(BOOL)v { [[self ud] setBool:v forKey:@"seaf.v23.autoStartShare"]; }
 
 - (NSArray<NSNumber *> *)enabledAlertDistancesDescending {
     NSMutableArray<NSNumber *> *arr = [NSMutableArray array];
@@ -396,10 +383,10 @@ void MNParseManeuverText(NSString *instruction, BOOL isLast, NSString **outEmoji
 }
 
 - (NSString *)simSpeedLabel:(NSInteger)kmh {
-    if (kmh <= 10) return @"10 km/h (Rất chậm)";
-    if (kmh <= 20) return @"20 km/h (Chậm - dễ xem)";
-    if (kmh <= 35) return @"35 km/h (Vừa)";
-    return @"55 km/h (Nhanh)";
+    if (kmh <= 10) return @"Rất chậm";
+    if (kmh <= 20) return @"Chậm (dễ xem)";
+    if (kmh <= 35) return @"Vừa";
+    return @"Nhanh";
 }
 
 - (NSString *)routingSourceTitle:(MNRoutingSource)src {
@@ -413,7 +400,7 @@ void MNParseManeuverText(NSString *instruction, BOOL isLast, NSString **outEmoji
 @end
 
 // ============================================================================
-// MNNotificationManager (SEAFNavi v2.2 ANCS + Vietnamese Voice)
+// MNNotificationManager (SEAFNavi v2.3 — Google Maps Timeline)
 // ============================================================================
 @interface MNNotificationManager ()
 @property (nonatomic, assign) NSInteger slotToggle;
@@ -452,7 +439,6 @@ void MNParseManeuverText(NSString *instruction, BOOL isLast, NSString **outEmoji
               distToNextTurn:(CLLocationDistance)distToTurn
              distBetweenNext:(CLLocationDistance)distBetween
                remainSummary:(NSString *)summary
-                    speedKmh:(NSInteger)speedKmh
                       urgent:(BOOL)urgent
                     outTitle:(NSString **)outTitle
                  outSubtitle:(NSString **)outSubtitle
@@ -547,15 +533,8 @@ void MNParseManeuverText(NSString *instruction, BOOL isLast, NSString **outEmoji
         [bodyLines addObject:[NSString stringWithFormat:@"Sau đó (%@): %@ %@", MNFormatDistance(distBetween), nextTurn.bandEmoji, nextTurn.shortAction]];
     }
 
-    NSMutableArray<NSString *> *footerParts = [NSMutableArray array];
     if (cfg.showETA && !urgent && summary.length > 0) {
-        [footerParts addObject:summary];
-    }
-    if (cfg.showSpeedOnWatch && speedKmh > 0) {
-        [footerParts addObject:[NSString stringWithFormat:@"%ld km/h", (long)speedKmh]];
-    }
-    if (footerParts.count > 0) {
-        [bodyLines addObject:[footerParts componentsJoinedByString:@" • "]];
+        [bodyLines addObject:summary];
     }
 
     *outTitle = title;
@@ -568,7 +547,6 @@ void MNParseManeuverText(NSString *instruction, BOOL isLast, NSString **outEmoji
       distToNextTurn:(CLLocationDistance)distToTurn
      distBetweenNext:(CLLocationDistance)distBetween
        remainSummary:(NSString *)summary
-            speedKmh:(NSInteger)speedKmh
               urgent:(BOOL)urgent
                force:(BOOL)force {
     NSString *title = nil;
@@ -579,7 +557,6 @@ void MNParseManeuverText(NSString *instruction, BOOL isLast, NSString **outEmoji
                 distToNextTurn:distToTurn
                distBetweenNext:distBetween
                  remainSummary:summary
-                      speedKmh:speedKmh
                         urgent:urgent
                       outTitle:&title
                    outSubtitle:&subtitle
@@ -596,6 +573,48 @@ void MNParseManeuverText(NSString *instruction, BOOL isLast, NSString **outEmoji
     self.lastSig = sig;
     self.lastSentDate = [NSDate date];
     [self pushRawTitle:title subtitle:subtitle body:body delay:0];
+}
+
+// ============================================================================
+// Google Maps Post-Turn Straight-Ahead Card ("⬆️ ĐI THẲNG 1.6 km • Rồi ➡️ Rẽ phải...")
+// ============================================================================
+- (void)pushStraightAheadDistance:(CLLocationDistance)distToNextTurn
+                         nextTurn:(MNManeuver *)nextTurn
+                    remainSummary:(NSString *)summary {
+    MNSettings *cfg = [MNSettings shared];
+    BOOL leftWrist = (cfg.watchWearMode == MNWatchWearLeftWrist);
+    NSString *dText = MNFormatDistance(distToNextTurn);
+    NSString *title = [NSString stringWithFormat:@"⬆️ ĐI THẲNG %@", dText];
+    NSMutableArray<NSString *> *bodyLines = [NSMutableArray array];
+
+    if (cfg.watchStyle == MNWatchStyleBlockWhite || cfg.watchStyle == MNWatchStyleBlockSquare) {
+        [bodyLines addObject:MNBlockWhiteArrow(@"⬆️", cfg.watchStyle == MNWatchStyleBlockSquare, leftWrist)];
+    } else if (cfg.watchStyle == MNWatchStyleGiant3Line) {
+        [bodyLines addObject:MNGiant3LineArrow(@"⬆️", leftWrist)];
+    }
+
+    if (nextTurn) {
+        if (nextTurn.isArrival) {
+            [bodyLines addObject:@"Rồi 🏁 Đến đích"];
+        } else {
+            NSString *rawSt = nextTurn.streetName.length > 0 ? nextTurn.streetName : @"";
+            NSString *st = cfg.shortenStreetPrefix ? MNShortenStreet(rawSt) : rawSt;
+            if (cfg.showStreetName && st.length > 0 && ![st isEqualToString:nextTurn.shortAction]) {
+                [bodyLines addObject:[NSString stringWithFormat:@"Rồi %@ %@ %@", nextTurn.bandEmoji, nextTurn.shortAction, st]];
+            } else {
+                [bodyLines addObject:[NSString stringWithFormat:@"Rồi %@ %@", nextTurn.bandEmoji, nextTurn.shortAction]];
+            }
+        }
+    }
+
+    if (cfg.showETA && summary.length > 0) {
+        [bodyLines addObject:summary];
+    }
+
+    NSString *body = [bodyLines componentsJoinedByString:@"\n"];
+    self.lastSig = [NSString stringWithFormat:@"%@||%@", title, body];
+    self.lastSentDate = [NSDate date];
+    [self pushRawTitle:title subtitle:nil body:body delay:0];
 }
 
 - (void)pushRawTitle:(NSString *)title subtitle:(NSString *)subtitle body:(NSString *)body delay:(NSTimeInterval)delay {
@@ -628,13 +647,13 @@ void MNParseManeuverText(NSString *instruction, BOOL isLast, NSString **outEmoji
     sample.bandEmoji = @"⬅️";
     sample.sfSymbol = @"arrow.turn.up.left";
     sample.shortAction = @"Rẽ trái";
-    sample.streetName = @"Đường Nguyễn Huệ";
-    sample.instruction = @"Rẽ trái vào Đường Nguyễn Huệ";
+    sample.streetName = @"Đường Lý Tự Trọng";
+    sample.instruction = @"Rẽ trái vào Đường Lý Tự Trọng";
 
     MNManeuver *nxt = [[MNManeuver alloc] init];
     nxt.bandEmoji = @"➡️";
     nxt.shortAction = @"Rẽ phải";
-    nxt.streetName = @"Đường Lê Lợi";
+    nxt.streetName = @"Đường Tôn Đức Thắng";
 
     NSString *title = nil, *subtitle = nil, *body = nil;
     [self buildCardForManeuver:sample
@@ -642,7 +661,6 @@ void MNParseManeuverText(NSString *instruction, BOOL isLast, NSString **outEmoji
                 distToNextTurn:100.0
                distBetweenNext:120.0
                  remainSummary:@"Còn 1.8 km • 5 phút"
-                      speedKmh:35
                         urgent:NO
                       outTitle:&title
                    outSubtitle:&subtitle

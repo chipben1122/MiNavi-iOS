@@ -14,7 +14,7 @@
 }
 
 - (UIColor *)emerald {
-    return [UIColor colorWithRed:0.082 green:0.502 blue:0.239 alpha:1.0];
+    return [UIColor colorWithRed:0.059 green:0.420 blue:0.227 alpha:1.0];
 }
 
 - (void)viewDidLoad {
@@ -118,19 +118,19 @@
     MNSettings *cfg = [MNSettings shared];
     BOOL lw = (cfg.watchWearMode == MNWatchWearLeftWrist);
     self.previewBadgeLbl.text = lw
-        ? @"⌚ XEM TRƯỚC • ĐEO TAY TRÁI (Mũi tên xoay 90° CW)"
+        ? @"⌚ XEM TRƯỚC • ĐEO TAY TRÁI (Mũi tên xoay 90°)"
         : @"⌚ XEM TRƯỚC TRÊN MẶT ĐỒNG HỒ • SEAFNavi";
 
     MNManeuver *sample = [[MNManeuver alloc] init];
     sample.bandEmoji = @"⬅️";
     sample.shortAction = @"Rẽ trái";
-    sample.streetName = @"Đường Nguyễn Huệ";
-    sample.instruction = @"Rẽ trái vào Đường Nguyễn Huệ";
+    sample.streetName = @"Đường Lý Tự Trọng";
+    sample.instruction = @"Rẽ trái vào Đường Lý Tự Trọng";
 
     MNManeuver *nxt = [[MNManeuver alloc] init];
     nxt.bandEmoji = @"➡️";
     nxt.shortAction = @"Rẽ phải";
-    nxt.streetName = @"Đường Lê Lợi";
+    nxt.streetName = @"Đường Tôn Đức Thắng";
 
     NSString *t = nil, *sub = nil, *b = nil;
     [[MNNotificationManager shared] buildCardForManeuver:sample
@@ -138,7 +138,6 @@
                                           distToNextTurn:100.0
                                          distBetweenNext:120.0
                                            remainSummary:@"Còn 1.8 km • 5 phút"
-                                                speedKmh:35
                                                   urgent:NO
                                                 outTitle:&t
                                              outSubtitle:&sub
@@ -169,7 +168,7 @@
     switch (section) {
         case 0: return @"1. Cách đeo & Giao diện hiển thị trên Đồng hồ";
         case 1: return @"2. Mốc khoảng cách báo trước ngã rẽ (chọn nhiều)";
-        case 2: return @"3. Quy tắc & Chi tiết nội dung thẻ Đồng hồ";
+        case 2: return @"3. Quy tắc Google Maps & Nội dung thẻ Đồng hồ";
         case 3: return @"4. Bản đồ 2D, Chế độ Pin, Tốc độ thử & Giọng đọc";
         case 4: return @"5. Đồng bộ Google Maps & Kết nối Đồng hồ";
         default: return nil;
@@ -180,8 +179,8 @@
     switch (section) {
         case 0: return 7; // Row 0 = Left-Wrist toggle, Rows 1..6 = 6 watch styles
         case 1: return 6;
-        case 2: return 8; // Row 0 = Turn-only switch, Rows 1..6 = content switches, Row 7 = cooldown
-        case 3: return 8; // Light/Dark + AlwaysOn/BatterySaver + SimSpeed + Voice + VoiceSpeed + AutoStart
+        case 2: return 6; // Row 0 = Straight-after-turn (Google Maps), 1..4 = content, 5 = cooldown (NO km/h!)
+        case 3: return 8;
         case 4: return 6;
         default: return 0;
     }
@@ -231,20 +230,18 @@
     } else if (ip.section == 2) {
         if (ip.row == 0) {
             cell.selectionStyle = UITableViewCellSelectionStyleNone;
-            cell.textLabel.text = @"🔕 Chỉ thông báo khi sắp đến điểm rẽ";
-            cell.detailTextLabel.text = @"Im lặng hoàn toàn trên đường thẳng, không báo thừa";
-            cell.accessoryView = [self makeSwitchWithTag:199 isOn:cfg.onlyNotifyBeforeTurns];
-        } else if (ip.row >= 1 && ip.row <= 6) {
+            cell.textLabel.text = @"⬆️ Báo đi thẳng bao nhiêu m/km sau khi rẽ";
+            cell.detailTextLabel.text = @"Chuẩn Google Maps: báo 1 lần sau cua, rồi im lặng tới mốc rẽ";
+            cell.accessoryView = [self makeSwitchWithTag:199 isOn:cfg.announceStraightAfterTurn];
+        } else if (ip.row >= 1 && ip.row <= 4) {
             cell.selectionStyle = UITableViewCellSelectionStyleNone;
             NSArray<NSString *> *titles = @[
                 @"Hiển thị tên đường sắp rẽ vào",
                 @"Rút gọn 'Đường ' → 'Đ.' cho gọn màn hình",
                 @"Hiển thị Quãng đường & Giờ đến (ETA)",
-                @"Báo trước khúc cua kế tiếp (nếu < 150m)",
-                @"Báo hướng đi thẳng mới sau khi qua cua",
-                @"Hiển thị tốc độ hiện tại (km/h)"
+                @"Báo trước khúc cua kế tiếp (nếu < 150m)"
             ];
-            BOOL vals[6] = {cfg.showStreetName, cfg.shortenStreetPrefix, cfg.showETA, cfg.showNextTurnWhenClose, cfg.announceAfterTurn, cfg.showSpeedOnWatch};
+            BOOL vals[4] = {cfg.showStreetName, cfg.shortenStreetPrefix, cfg.showETA, cfg.showNextTurnWhenClose};
             cell.textLabel.text = titles[ip.row - 1];
             cell.accessoryView = [self makeSwitchWithTag:(200 + (ip.row - 1)) isOn:vals[ip.row - 1]];
         } else {
@@ -266,7 +263,7 @@
             cell.accessoryType = (cfg.powerMode == pm) ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
         } else if (ip.row == 4) {
             cell.textLabel.text = @"Tốc độ chế độ Thử lên Band";
-            cell.detailTextLabel.text = [NSString stringWithFormat:@"Hiện tại: %@ (bấm đổi 10 / 20 / 35 / 55)", [cfg simSpeedLabel:cfg.simSpeedKmh]];
+            cell.detailTextLabel.text = [NSString stringWithFormat:@"Hiện tại: %@ (bấm đổi Rất chậm / Chậm / Vừa / Nhanh)", [cfg simSpeedLabel:cfg.simSpeedKmh]];
             cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         } else if (ip.row == 5) {
             cell.selectionStyle = UITableViewCellSelectionStyleNone;
@@ -313,13 +310,11 @@
         case 103: cfg.alert100m = sw.isOn; break;
         case 104: cfg.alert50m = sw.isOn; break;
         case 105: cfg.alert30m = sw.isOn; break;
-        case 199: cfg.onlyNotifyBeforeTurns = sw.isOn; break;
+        case 199: cfg.announceStraightAfterTurn = sw.isOn; break;
         case 200: cfg.showStreetName = sw.isOn; break;
         case 201: cfg.shortenStreetPrefix = sw.isOn; break;
         case 202: cfg.showETA = sw.isOn; break;
         case 203: cfg.showNextTurnWhenClose = sw.isOn; break;
-        case 204: cfg.announceAfterTurn = sw.isOn; break;
-        case 205: cfg.showSpeedOnWatch = sw.isOn; break;
         case 300: cfg.voiceEnabled = sw.isOn; break;
         case 301: cfg.autoStartOnGoogleShare = sw.isOn; break;
     }
@@ -335,7 +330,7 @@
         cfg.watchStyle = (MNWatchStyle)(ip.row - 1);
         [self refreshPreview];
         [tableView reloadSections:[NSIndexSet indexSetWithIndex:0] withRowAnimation:UITableViewRowAnimationNone];
-    } else if (ip.section == 2 && ip.row == 7) {
+    } else if (ip.section == 2 && ip.row == 5) {
         NSInteger next = (cfg.cooldownSeconds == 3) ? 5 : (cfg.cooldownSeconds == 5 ? 8 : 3);
         cfg.cooldownSeconds = next;
         [tableView reloadRowsAtIndexPaths:@[ip] withRowAnimation:UITableViewRowAnimationNone];

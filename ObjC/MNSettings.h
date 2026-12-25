@@ -46,8 +46,8 @@ typedef NS_ENUM(NSInteger, MNRoutingSource) {
 @property (nonatomic, copy) NSString *sfSymbol;
 @property (nonatomic, copy) NSString *shortAction;
 @property (nonatomic, assign) CLLocationCoordinate2D coordinate;
-@property (nonatomic, assign) NSInteger vertexIndex;          // Exact vertex in flattened route polyline
-@property (nonatomic, assign) CLLocationDistance distanceFromStart; // Exact meters along road from start
+@property (nonatomic, assign) NSInteger vertexIndex;
+@property (nonatomic, assign) CLLocationDistance distanceFromStart;
 @property (nonatomic, assign) BOOL isArrival;
 @property (nonatomic, assign) BOOL isRoundabout;
 @end
@@ -59,7 +59,7 @@ typedef NS_ENUM(NSInteger, MNRoutingSource) {
 @property (nonatomic, assign) MNWatchWearMode watchWearMode;
 @property (nonatomic, assign) MNPowerMode powerMode;
 @property (nonatomic, assign) MNMapTheme mapTheme;
-@property (nonatomic, assign) NSInteger simSpeedKmh;          // 10, 20 (default), 35, 55
+@property (nonatomic, assign) NSInteger simSpeedKmh;          // 10 (Rất chậm), 20 (Chậm), 35 (Vừa), 55 (Nhanh)
 @property (nonatomic, assign) MNRoutingSource routingSource;
 @property (nonatomic, copy) NSString *googleAPIKey;
 
@@ -71,14 +71,12 @@ typedef NS_ENUM(NSInteger, MNRoutingSource) {
 @property (nonatomic, assign) BOOL alert50m;
 @property (nonatomic, assign) BOOL alert30m;
 
-// Card content & notification behavior
-@property (nonatomic, assign) BOOL onlyNotifyBeforeTurns;     // Default YES: im lặng đường thẳng, chỉ báo khi sắp rẽ!
+// Card content & Google Maps notification behavior
+@property (nonatomic, assign) BOOL announceStraightAfterTurn; // Default YES: rẽ xong báo 1 lần "Đi thẳng X m/km rồi rẽ..." rồi im lặng!
 @property (nonatomic, assign) BOOL showStreetName;
 @property (nonatomic, assign) BOOL shortenStreetPrefix;
 @property (nonatomic, assign) BOOL showETA;
 @property (nonatomic, assign) BOOL showNextTurnWhenClose;
-@property (nonatomic, assign) BOOL announceAfterTurn;
-@property (nonatomic, assign) BOOL showSpeedOnWatch;
 
 // Cooldown, voice, automation
 @property (nonatomic, assign) NSInteger cooldownSeconds; // 3, 5, or 8
@@ -86,7 +84,6 @@ typedef NS_ENUM(NSInteger, MNRoutingSource) {
 @property (nonatomic, assign) NSInteger voiceSpeedLevel; // 0=Cham, 1=Vua, 2=Nhanh
 @property (nonatomic, assign) BOOL autoStartOnGoogleShare;
 
-/// Returns sorted descending array of enabled milestone distances, e.g. @[@300, @200, @100, @50]
 - (NSArray<NSNumber *> *)enabledAlertDistancesDescending;
 - (NSString *)watchStyleTitle:(MNWatchStyle)style;
 - (NSString *)watchWearTitle:(MNWatchWearMode)mode;
@@ -111,7 +108,6 @@ void MNParseManeuverText(NSString *instruction, BOOL isLast, NSString **outEmoji
               distToNextTurn:(CLLocationDistance)distToTurn
              distBetweenNext:(CLLocationDistance)distBetween
                remainSummary:(NSString *)summary
-                    speedKmh:(NSInteger)speedKmh
                       urgent:(BOOL)urgent
                     outTitle:(NSString **)outTitle
                  outSubtitle:(NSString **)outSubtitle
@@ -121,9 +117,12 @@ void MNParseManeuverText(NSString *instruction, BOOL isLast, NSString **outEmoji
       distToNextTurn:(CLLocationDistance)distToTurn
      distBetweenNext:(CLLocationDistance)distBetween
        remainSummary:(NSString *)summary
-            speedKmh:(NSInteger)speedKmh
               urgent:(BOOL)urgent
                force:(BOOL)force;
+/// Google Maps post-turn Straight-Ahead card: "⬆️ ĐI THẲNG 1.6 km" + "Rồi ➡️ Rẽ phải Đ. Tôn Đức Thắng"
+- (void)pushStraightAheadDistance:(CLLocationDistance)distToNextTurn
+                         nextTurn:(MNManeuver *)nextTurn
+                    remainSummary:(NSString *)summary;
 - (void)pushRawTitle:(NSString *)title subtitle:(NSString *)subtitle body:(NSString *)body delay:(NSTimeInterval)delay;
 - (void)sendLiveTestWithCurrentSettings;
 - (void)clearAlerts;
