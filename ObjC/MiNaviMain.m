@@ -146,9 +146,12 @@
 @property (nonatomic, strong) UILabel *speedLbl;
 @property (nonatomic, strong) UIButton *voiceBtn;
 @property (nonatomic, strong) UIButton *mapThemeBtn;
+@property (nonatomic, strong) UIButton *powerModeBtn;
 @property (nonatomic, strong) UIButton *stepsBtn;
+@property (nonatomic, strong) UILabel *powerBannerLbl;
 @property (nonatomic, strong) NSLayoutConstraint *floatBottomConstraint;
 @property (nonatomic, strong) NSLayoutConstraint *speedBottomConstraint;
+@property (nonatomic, strong) NSDate *lastCameraUpdateDate;
 @property (nonatomic, strong) UIActivityIndicatorView *spinner;
 @property (nonatomic, strong) UILabel *statusToastLbl;
 
@@ -185,6 +188,7 @@
     self.view.backgroundColor = [UIColor systemBackgroundColor];
     self.transportMode = MNTransportMotorbike;
     self.lastRerouteDate = [NSDate distantPast];
+    self.lastCameraUpdateDate = [NSDate distantPast];
     self.firedMilestones = [NSMutableSet set];
 
     [self setupMap];
@@ -207,8 +211,35 @@
 
     [self.themeQuickBtn setTitle:(isDark ? @"🌙 Tối" : @"☀️ Sáng") forState:UIControlStateNormal];
     [self.mapThemeBtn setImage:[UIImage systemImageNamed:(isDark ? @"moon.fill" : @"sun.max.fill")] forState:UIControlStateNormal];
+    [self applyPowerMode];
     [self refreshVoiceButtonIcon];
     [self refreshSimControlBarUI];
+}
+
+- (void)applyPowerMode {
+    MNSettings *cfg = [MNSettings shared];
+    BOOL saver = (cfg.powerMode == MNPowerModeBatterySaver);
+    [self.powerModeBtn setImage:[UIImage systemImageNamed:(saver ? @"battery.100.bolt" : @"sun.max.circle.fill")] forState:UIControlStateNormal];
+    self.powerModeBtn.tintColor = saver ? [UIColor systemOrangeColor] : [self emerald];
+
+    if (self.isNavigating) {
+        [UIApplication sharedApplication].idleTimerDisabled = !saver;
+        if (saver) {
+            self.locManager.desiredAccuracy = kCLLocationAccuracyNearestTenMeters;
+            self.locManager.distanceFilter = 8.0;
+            self.powerBannerLbl.text = @"  🔋 Tiết kiệm pin: Tắt màn hình bỏ túi, Band vẫn rung báo rẽ  ";
+            self.powerBannerLbl.hidden = NO;
+        } else {
+            self.locManager.desiredAccuracy = kCLLocationAccuracyBestForNavigation;
+            self.locManager.distanceFilter = 3.0;
+            self.powerBannerLbl.hidden = YES;
+        }
+    } else {
+        [UIApplication sharedApplication].idleTimerDisabled = NO;
+        self.locManager.desiredAccuracy = kCLLocationAccuracyBestForNavigation;
+        self.locManager.distanceFilter = 4.0;
+        self.powerBannerLbl.hidden = YES;
+    }
 }
 
 - (void)setupMap {
@@ -749,6 +780,27 @@
     self.mapThemeBtn.hidden = YES;
     [self.view addSubview:self.mapThemeBtn];
 
+    self.powerModeBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.powerModeBtn.translatesAutoresizingMaskIntoConstraints = NO;
+    self.powerModeBtn.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
+    self.powerModeBtn.tintColor = [self emerald];
+    self.powerModeBtn.layer.cornerRadius = 22;
+    [self.powerModeBtn setImage:[UIImage systemImageNamed:@"sun.max.circle.fill"] forState:UIControlStateNormal];
+    [self.powerModeBtn addTarget:self action:@selector(togglePowerMode) forControlEvents:UIControlEventTouchUpInside];
+    self.powerModeBtn.hidden = YES;
+    [self.view addSubview:self.powerModeBtn];
+
+    self.powerBannerLbl = [[UILabel alloc] init];
+    self.powerBannerLbl.translatesAutoresizingMaskIntoConstraints = NO;
+    self.powerBannerLbl.backgroundColor = [UIColor colorWithRed:0.12 green:0.15 blue:0.18 alpha:0.90];
+    self.powerBannerLbl.textColor = [UIColor colorWithRed:0.98 green:0.80 blue:0.25 alpha:1.0];
+    self.powerBannerLbl.font = [UIFont systemFontOfSize:11.5 weight:UIFontWeightSemibold];
+    self.powerBannerLbl.textAlignment = NSTextAlignmentCenter;
+    self.powerBannerLbl.layer.cornerRadius = 13;
+    self.powerBannerLbl.layer.masksToBounds = YES;
+    self.powerBannerLbl.hidden = YES;
+    [self.view addSubview:self.powerBannerLbl];
+
     self.stepsBtn = [UIButton buttonWithType:UIButtonTypeSystem];
     self.stepsBtn.translatesAutoresizingMaskIntoConstraints = NO;
     self.stepsBtn.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
@@ -818,6 +870,16 @@
         [self.mapThemeBtn.bottomAnchor constraintEqualToAnchor:self.stepsBtn.topAnchor constant:-10],
         [self.mapThemeBtn.widthAnchor constraintEqualToConstant:44],
         [self.mapThemeBtn.heightAnchor constraintEqualToConstant:44],
+
+        [self.powerModeBtn.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-16],
+        [self.powerModeBtn.bottomAnchor constraintEqualToAnchor:self.mapThemeBtn.topAnchor constant:-10],
+        [self.powerModeBtn.widthAnchor constraintEqualToConstant:44],
+        [self.powerModeBtn.heightAnchor constraintEqualToConstant:44],
+
+        [self.powerBannerLbl.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
+        [self.powerBannerLbl.topAnchor constraintEqualToAnchor:self.navTopHUD.bottomAnchor constant:6],
+        [self.powerBannerLbl.heightAnchor constraintEqualToConstant:26],
+        [self.powerBannerLbl.widthAnchor constraintLessThanOrEqualToConstant:340],
 
         [self.speedLbl.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:16],
         self.speedBottomConstraint,
@@ -1184,6 +1246,7 @@
     self.simControlBar.hidden = YES;
     self.speedLbl.hidden = NO;
     self.mapThemeBtn.hidden = NO;
+    self.powerModeBtn.hidden = NO;
     self.stepsBtn.hidden = NO;
     self.floatBottomConstraint.constant = -115;
     self.speedBottomConstraint.constant = -115;
@@ -1197,7 +1260,14 @@
     NSString *sum = [NSString stringWithFormat:@"Còn %@ • %@", MNFormatDistance(self.activeRoute.totalDistance), MNFormatETA(self.activeRoute.expectedTime)];
 
     [self refreshHUDWithManeuver:m0 nextTurn:m1 distToTurn:d0 remainDist:self.activeRoute.totalDistance remainTime:self.activeRoute.expectedTime];
-    [[MNNotificationManager shared] pushManeuver:m0 nextTurn:m1 distToNextTurn:d0 distBetweenNext:between remainSummary:sum speedKmh:self.currentSpeedKmh urgent:NO force:YES];
+
+    // Turn-Only Rule: if user enabled "Chỉ thông báo khi sắp đến điểm rẽ", only push watch card
+    // immediately if the first turn is already within the user's max alert milestone!
+    MNSettings *cfg = [MNSettings shared];
+    double maxMs = [[cfg enabledAlertDistancesDescending].firstObject doubleValue];
+    if (!cfg.onlyNotifyBeforeTurns || d0 <= maxMs + 15.0) {
+        [[MNNotificationManager shared] pushManeuver:m0 nextTurn:m1 distToNextTurn:d0 distBetweenNext:between remainSummary:sum speedKmh:self.currentSpeedKmh urgent:NO force:YES];
+    }
     [[MNNotificationManager shared] speak:[NSString stringWithFormat:@"Bắt đầu dẫn đường đến %@. Còn %@ nữa, %@", self.activeRoute.destinationName, MNFormatDistance(d0), m0.instruction]];
 }
 
@@ -1273,7 +1343,10 @@
     self.simControlBar.hidden = YES;
     self.speedLbl.hidden = YES;
     self.mapThemeBtn.hidden = YES;
+    self.powerModeBtn.hidden = YES;
     self.stepsBtn.hidden = YES;
+    self.powerBannerLbl.hidden = YES;
+    [UIApplication sharedApplication].idleTimerDisabled = NO;
     self.floatBottomConstraint.constant = -195;
     self.speedBottomConstraint.constant = -195;
     [self.view layoutIfNeeded];
@@ -1338,7 +1411,13 @@
         : (snapToRoad ? roadBearing : (loc.course >= 0 ? loc.course : roadBearing));
 
     [self ensureVehiclePuckAtCoord:displayCoord bearing:displayBearing animated:YES];
-    [self center2DCameraOnCoord:displayCoord distance:520.0 animated:YES];
+
+    // In Battery Saver mode (during real navigation), throttle 2D camera redraws to every 2s to save GPU/battery
+    BOOL throttleCam = (!self.isSimulating && [MNSettings shared].powerMode == MNPowerModeBatterySaver);
+    if (!throttleCam || [[NSDate date] timeIntervalSinceDate:self.lastCameraUpdateDate] >= 2.0) {
+        self.lastCameraUpdateDate = [NSDate date];
+        [self center2DCameraOnCoord:displayCoord distance:520.0 animated:YES];
+    }
 
     // 3. Check Arrival
     CLLocation *destLoc = [[CLLocation alloc] initWithLatitude:self.activeRoute.destinationCoord.latitude longitude:self.activeRoute.destinationCoord.longitude];
@@ -1366,10 +1445,11 @@
         }
     }
 
-    // 5. Find exact upcoming maneuver ahead of `progress` (ZERO off-by-one!)
+    // 5. CRITICAL FIX: Advance to next maneuver ONLY AFTER actually passing 10m BEYOND the turn!
+    // (Previous bug `<= progress + 12.0` jumped to the NEXT turn 12m BEFORE reaching the current turn!)
     NSInteger newIdx = self.activeManeuverIdx;
     while (newIdx + 1 < (NSInteger)self.activeRoute.maneuvers.count &&
-           self.activeRoute.maneuvers[newIdx].distanceFromStart <= progress + 12.0) {
+           self.activeRoute.maneuvers[newIdx].distanceFromStart <= progress - 10.0) {
         newIdx++;
     }
 
@@ -1393,12 +1473,17 @@
 
     if (justPassedTurn) {
         [self.firedMilestones removeAllObjects];
-        if (cfg.announceAfterTurn && distToTurn > maxMilestone + 60.0) {
+        if (!cfg.onlyNotifyBeforeTurns && cfg.announceAfterTurn && distToTurn > maxMilestone + 60.0) {
             [[MNNotificationManager shared] pushManeuver:cur nextTurn:nxt distToNextTurn:distToTurn distBetweenNext:distBetween remainSummary:sum speedKmh:self.currentSpeedKmh urgent:NO force:NO];
         }
     }
 
-    // 6. Dynamic Multi-Milestone Triggering
+    // Turn-Only Filter: stay 100% silent on straight segments if "Chỉ thông báo khi sắp đến điểm rẽ" is ON!
+    if (cfg.onlyNotifyBeforeTurns && !cur.isArrival && [cur.bandEmoji isEqualToString:@"⬆️"]) {
+        return;
+    }
+
+    // 6. Dynamic Multi-Milestone Triggering: ONLY notify when approaching an actual turn (within enabled milestones!)
     NSNumber *milestoneToFire = nil;
     for (NSNumber *mNum in milestonesDesc.reverseObjectEnumerator) {
         double mVal = mNum.doubleValue;
@@ -1548,6 +1633,13 @@
     cfg.mapTheme = (cfg.mapTheme == MNMapThemeDark) ? MNMapThemeLight : MNMapThemeDark;
     [self applyAppearanceFromSettings];
     [self showToast:[cfg mapThemeTitle:cfg.mapTheme]];
+}
+
+- (void)togglePowerMode {
+    MNSettings *cfg = [MNSettings shared];
+    cfg.powerMode = (cfg.powerMode == MNPowerModeBatterySaver) ? MNPowerModeAlwaysOn : MNPowerModeBatterySaver;
+    [self applyPowerMode];
+    [self showToast:(cfg.powerMode == MNPowerModeBatterySaver ? @"🔋 Chế độ Tiết kiệm pin" : @"🔆 Chế độ Màn hình luôn bật")];
 }
 
 - (void)recenterMap {

@@ -1,6 +1,7 @@
 #import "MNSettingsVC.h"
 
 @interface MNSettingsViewController ()
+@property (nonatomic, strong) UILabel *previewBadgeLbl;
 @property (nonatomic, strong) UILabel *previewTitleLbl;
 @property (nonatomic, strong) UILabel *previewSubLbl;
 @property (nonatomic, strong) UILabel *previewBodyLbl;
@@ -34,7 +35,7 @@
 }
 
 - (void)setupLiveWatchPreviewHeader {
-    UIView *hdr = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 250)];
+    UIView *hdr = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 268)];
 
     UIView *watchBox = [[UIView alloc] init];
     watchBox.translatesAutoresizingMaskIntoConstraints = NO;
@@ -44,12 +45,12 @@
     watchBox.layer.borderColor = [UIColor colorWithWhite:0.25 alpha:1.0].CGColor;
     [hdr addSubview:watchBox];
 
-    UILabel *badge = [[UILabel alloc] init];
-    badge.translatesAutoresizingMaskIntoConstraints = NO;
-    badge.text = @"⌚ XEM TRƯỚC TRÊN MẶT ĐỒNG HỒ • SEAFNavi";
-    badge.font = [UIFont systemFontOfSize:10 weight:UIFontWeightBold];
-    badge.textColor = [UIColor colorWithRed:0.45 green:0.90 blue:0.60 alpha:1.0];
-    [watchBox addSubview:badge];
+    self.previewBadgeLbl = [[UILabel alloc] init];
+    self.previewBadgeLbl.translatesAutoresizingMaskIntoConstraints = NO;
+    self.previewBadgeLbl.text = @"⌚ XEM TRƯỚC TRÊN MẶT ĐỒNG HỒ • SEAFNavi";
+    self.previewBadgeLbl.font = [UIFont systemFontOfSize:10 weight:UIFontWeightBold];
+    self.previewBadgeLbl.textColor = [UIColor colorWithRed:0.45 green:0.90 blue:0.60 alpha:1.0];
+    [watchBox addSubview:self.previewBadgeLbl];
 
     self.previewTitleLbl = [[UILabel alloc] init];
     self.previewTitleLbl.translatesAutoresizingMaskIntoConstraints = NO;
@@ -67,9 +68,9 @@
 
     self.previewBodyLbl = [[UILabel alloc] init];
     self.previewBodyLbl.translatesAutoresizingMaskIntoConstraints = NO;
-    self.previewBodyLbl.font = [UIFont monospacedSystemFontOfSize:15 weight:UIFontWeightBold];
+    self.previewBodyLbl.font = [UIFont monospacedSystemFontOfSize:14 weight:UIFontWeightBold];
     self.previewBodyLbl.textColor = [UIColor whiteColor];
-    self.previewBodyLbl.numberOfLines = 7;
+    self.previewBodyLbl.numberOfLines = 8;
     [watchBox addSubview:self.previewBodyLbl];
 
     UIButton *testBtn = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -86,12 +87,13 @@
         [watchBox.topAnchor constraintEqualToAnchor:hdr.topAnchor constant:12],
         [watchBox.leadingAnchor constraintEqualToAnchor:hdr.leadingAnchor constant:20],
         [watchBox.trailingAnchor constraintEqualToAnchor:hdr.trailingAnchor constant:-20],
-        [watchBox.heightAnchor constraintEqualToConstant:176],
+        [watchBox.heightAnchor constraintEqualToConstant:194],
 
-        [badge.topAnchor constraintEqualToAnchor:watchBox.topAnchor constant:10],
-        [badge.leadingAnchor constraintEqualToAnchor:watchBox.leadingAnchor constant:14],
+        [self.previewBadgeLbl.topAnchor constraintEqualToAnchor:watchBox.topAnchor constant:10],
+        [self.previewBadgeLbl.leadingAnchor constraintEqualToAnchor:watchBox.leadingAnchor constant:14],
+        [self.previewBadgeLbl.trailingAnchor constraintEqualToAnchor:watchBox.trailingAnchor constant:-14],
 
-        [self.previewTitleLbl.topAnchor constraintEqualToAnchor:badge.bottomAnchor constant:4],
+        [self.previewTitleLbl.topAnchor constraintEqualToAnchor:self.previewBadgeLbl.bottomAnchor constant:4],
         [self.previewTitleLbl.leadingAnchor constraintEqualToAnchor:watchBox.leadingAnchor constant:14],
         [self.previewTitleLbl.trailingAnchor constraintEqualToAnchor:watchBox.trailingAnchor constant:-14],
 
@@ -113,6 +115,12 @@
 }
 
 - (void)refreshPreview {
+    MNSettings *cfg = [MNSettings shared];
+    BOOL lw = (cfg.watchWearMode == MNWatchWearLeftWrist);
+    self.previewBadgeLbl.text = lw
+        ? @"⌚ XEM TRƯỚC • ĐEO TAY TRÁI (Mũi tên xoay 90° CW)"
+        : @"⌚ XEM TRƯỚC TRÊN MẶT ĐỒNG HỒ • SEAFNavi";
+
     MNManeuver *sample = [[MNManeuver alloc] init];
     sample.bandEmoji = @"⬅️";
     sample.shortAction = @"Rẽ trái";
@@ -127,7 +135,7 @@
     NSString *t = nil, *sub = nil, *b = nil;
     [[MNNotificationManager shared] buildCardForManeuver:sample
                                                 nextTurn:nxt
-                                          distToNextTurn:200.0
+                                          distToNextTurn:100.0
                                          distBetweenNext:120.0
                                            remainSummary:@"Còn 1.8 km • 5 phút"
                                                 speedKmh:35
@@ -159,10 +167,10 @@
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
     switch (section) {
-        case 0: return @"1. Kiểu giao diện hiển thị trên Đồng hồ";
+        case 0: return @"1. Cách đeo & Giao diện hiển thị trên Đồng hồ";
         case 1: return @"2. Mốc khoảng cách báo trước ngã rẽ (chọn nhiều)";
-        case 2: return @"3. Chi tiết nội dung thẻ Đồng hồ";
-        case 3: return @"4. Bản đồ 2D, Tốc độ thử & Giọng đọc";
+        case 2: return @"3. Quy tắc & Chi tiết nội dung thẻ Đồng hồ";
+        case 3: return @"4. Bản đồ 2D, Chế độ Pin, Tốc độ thử & Giọng đọc";
         case 4: return @"5. Đồng bộ Google Maps & Kết nối Đồng hồ";
         default: return nil;
     }
@@ -170,10 +178,10 @@
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     switch (section) {
-        case 0: return 6;
+        case 0: return 7; // Row 0 = Left-Wrist toggle, Rows 1..6 = 6 watch styles
         case 1: return 6;
-        case 2: return 7;
-        case 3: return 6;
+        case 2: return 8; // Row 0 = Turn-only switch, Rows 1..6 = content switches, Row 7 = cooldown
+        case 3: return 8; // Light/Dark + AlwaysOn/BatterySaver + SimSpeed + Voice + VoiceSpeed + AutoStart
         case 4: return 6;
         default: return 0;
     }
@@ -197,9 +205,16 @@
     cell.selectionStyle = UITableViewCellSelectionStyleDefault;
 
     if (ip.section == 0) {
-        MNWatchStyle st = (MNWatchStyle)ip.row;
-        cell.textLabel.text = [cfg watchStyleTitle:st];
-        cell.accessoryType = (cfg.watchStyle == st) ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+        if (ip.row == 0) {
+            cell.selectionStyle = UITableViewCellSelectionStyleNone;
+            cell.textLabel.text = @"🏍️ Đeo đồng hồ tay trái (Xoay mũi tên 90°)";
+            cell.detailTextLabel.text = @"Liếc cổ tay trái cầm ghi-đông thấy đúng hướng bẻ lái";
+            cell.accessoryView = [self makeSwitchWithTag:50 isOn:(cfg.watchWearMode == MNWatchWearLeftWrist)];
+        } else {
+            MNWatchStyle st = (MNWatchStyle)(ip.row - 1);
+            cell.textLabel.text = [cfg watchStyleTitle:st];
+            cell.accessoryType = (cfg.watchStyle == st) ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+        }
     } else if (ip.section == 1) {
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
         NSArray<NSString *> *labels = @[
@@ -214,7 +229,12 @@
         cell.textLabel.text = labels[ip.row];
         cell.accessoryView = [self makeSwitchWithTag:(100 + ip.row) isOn:vals[ip.row]];
     } else if (ip.section == 2) {
-        if (ip.row < 6) {
+        if (ip.row == 0) {
+            cell.selectionStyle = UITableViewCellSelectionStyleNone;
+            cell.textLabel.text = @"🔕 Chỉ thông báo khi sắp đến điểm rẽ";
+            cell.detailTextLabel.text = @"Im lặng hoàn toàn trên đường thẳng, không báo thừa";
+            cell.accessoryView = [self makeSwitchWithTag:199 isOn:cfg.onlyNotifyBeforeTurns];
+        } else if (ip.row >= 1 && ip.row <= 6) {
             cell.selectionStyle = UITableViewCellSelectionStyleNone;
             NSArray<NSString *> *titles = @[
                 @"Hiển thị tên đường sắp rẽ vào",
@@ -225,8 +245,8 @@
                 @"Hiển thị tốc độ hiện tại (km/h)"
             ];
             BOOL vals[6] = {cfg.showStreetName, cfg.shortenStreetPrefix, cfg.showETA, cfg.showNextTurnWhenClose, cfg.announceAfterTurn, cfg.showSpeedOnWatch};
-            cell.textLabel.text = titles[ip.row];
-            cell.accessoryView = [self makeSwitchWithTag:(200 + ip.row) isOn:vals[ip.row]];
+            cell.textLabel.text = titles[ip.row - 1];
+            cell.accessoryView = [self makeSwitchWithTag:(200 + (ip.row - 1)) isOn:vals[ip.row - 1]];
         } else {
             cell.textLabel.text = @"Giãn cách chống lặp rung khi kẹt xe";
             cell.detailTextLabel.text = [NSString stringWithFormat:@"Hiện tại: %ld giây (bấm để đổi 3s / 5s / 8s)", (long)cfg.cooldownSeconds];
@@ -237,15 +257,22 @@
             MNMapTheme th = (MNMapTheme)ip.row;
             cell.textLabel.text = [cfg mapThemeTitle:th];
             cell.accessoryType = (cfg.mapTheme == th) ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
-        } else if (ip.row == 2) {
+        } else if (ip.row == 2 || ip.row == 3) {
+            MNPowerMode pm = (ip.row == 2) ? MNPowerModeAlwaysOn : MNPowerModeBatterySaver;
+            cell.textLabel.text = [cfg powerModeTitle:pm];
+            cell.detailTextLabel.text = (pm == MNPowerModeBatterySaver)
+                ? @"Cho phép tắt màn iPhone bỏ túi • GPS nền tối ưu pin"
+                : @"Giữ sáng màn hình iPhone liên tục trong lúc dẫn đường";
+            cell.accessoryType = (cfg.powerMode == pm) ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+        } else if (ip.row == 4) {
             cell.textLabel.text = @"Tốc độ chế độ Thử lên Band";
             cell.detailTextLabel.text = [NSString stringWithFormat:@"Hiện tại: %@ (bấm đổi 10 / 20 / 35 / 55)", [cfg simSpeedLabel:cfg.simSpeedKmh]];
             cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-        } else if (ip.row == 3) {
+        } else if (ip.row == 5) {
             cell.selectionStyle = UITableViewCellSelectionStyleNone;
             cell.textLabel.text = @"Bật giọng đọc tiếng Việt (vi-VN)";
             cell.accessoryView = [self makeSwitchWithTag:300 isOn:cfg.voiceEnabled];
-        } else if (ip.row == 4) {
+        } else if (ip.row == 6) {
             NSArray<NSString *> *spds = @[@"Chậm (rõ từng chữ)", @"Vừa (mặc định)", @"Nhanh"];
             cell.textLabel.text = @"Tốc độ giọng đọc tiếng Việt";
             cell.detailTextLabel.text = spds[MIN(2, MAX(0, cfg.voiceSpeedLevel))];
@@ -279,12 +306,14 @@
 - (void)onSwitchChanged:(UISwitch *)sw {
     MNSettings *cfg = [MNSettings shared];
     switch (sw.tag) {
+        case 50:  cfg.watchWearMode = sw.isOn ? MNWatchWearLeftWrist : MNWatchWearNormal; break;
         case 100: cfg.alert500m = sw.isOn; break;
         case 101: cfg.alert300m = sw.isOn; break;
         case 102: cfg.alert200m = sw.isOn; break;
         case 103: cfg.alert100m = sw.isOn; break;
         case 104: cfg.alert50m = sw.isOn; break;
         case 105: cfg.alert30m = sw.isOn; break;
+        case 199: cfg.onlyNotifyBeforeTurns = sw.isOn; break;
         case 200: cfg.showStreetName = sw.isOn; break;
         case 201: cfg.shortenStreetPrefix = sw.isOn; break;
         case 202: cfg.showETA = sw.isOn; break;
@@ -302,11 +331,11 @@
     [tableView deselectRowAtIndexPath:ip animated:YES];
     MNSettings *cfg = [MNSettings shared];
 
-    if (ip.section == 0) {
-        cfg.watchStyle = (MNWatchStyle)ip.row;
+    if (ip.section == 0 && ip.row > 0) {
+        cfg.watchStyle = (MNWatchStyle)(ip.row - 1);
         [self refreshPreview];
         [tableView reloadSections:[NSIndexSet indexSetWithIndex:0] withRowAnimation:UITableViewRowAnimationNone];
-    } else if (ip.section == 2 && ip.row == 6) {
+    } else if (ip.section == 2 && ip.row == 7) {
         NSInteger next = (cfg.cooldownSeconds == 3) ? 5 : (cfg.cooldownSeconds == 5 ? 8 : 3);
         cfg.cooldownSeconds = next;
         [tableView reloadRowsAtIndexPaths:@[ip] withRowAnimation:UITableViewRowAnimationNone];
@@ -314,12 +343,15 @@
         if (ip.row < 2) {
             cfg.mapTheme = (MNMapTheme)ip.row;
             [tableView reloadSections:[NSIndexSet indexSetWithIndex:3] withRowAnimation:UITableViewRowAnimationNone];
-        } else if (ip.row == 2) {
+        } else if (ip.row == 2 || ip.row == 3) {
+            cfg.powerMode = (ip.row == 2) ? MNPowerModeAlwaysOn : MNPowerModeBatterySaver;
+            [tableView reloadSections:[NSIndexSet indexSetWithIndex:3] withRowAnimation:UITableViewRowAnimationNone];
+        } else if (ip.row == 4) {
             NSInteger cur = cfg.simSpeedKmh;
             NSInteger next = (cur == 10) ? 20 : (cur == 20 ? 35 : (cur == 35 ? 55 : 10));
             cfg.simSpeedKmh = next;
             [tableView reloadRowsAtIndexPaths:@[ip] withRowAnimation:UITableViewRowAnimationNone];
-        } else if (ip.row == 4) {
+        } else if (ip.row == 6) {
             cfg.voiceSpeedLevel = (cfg.voiceSpeedLevel + 1) % 3;
             [tableView reloadRowsAtIndexPaths:@[ip] withRowAnimation:UITableViewRowAnimationNone];
         }

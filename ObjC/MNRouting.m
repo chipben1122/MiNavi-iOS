@@ -223,6 +223,109 @@ static NSString *MNExtractStreetFromInstruction(NSString *instruction) {
 }
 
 // ============================================================================
+// Geometric Polyline Turn-Angle Verifier (Eliminates Left/Right Mix-ups & Noise!)
+// ============================================================================
+static double MNSignedAngleDelta(double bBefore, double bAfter) {
+    return fmod(bAfter - bBefore + 540.0, 360.0) - 180.0;
+}
+
+static double MNPolylineTurnAngleAtVertex(NSArray<CLLocation *> *coords, NSArray<NSNumber *> *cum, NSInteger vIdx) {
+    NSInteger n = (NSInteger)coords.count;
+    if (n < 3 || vIdx <= 0 || vIdx >= n - 1) return 0.0;
+
+    double vDist = [cum[vIdx] doubleValue];
+    NSInteger bIdx = vIdx;
+    while (bIdx > 0 && (vDist - [cum[bIdx] doubleValue]) < 18.0) {
+        bIdx--;
+    }
+    NSInteger aIdx = vIdx;
+    while (aIdx < n - 1 && ([cum[aIdx] doubleValue] - vDist) < 18.0) {
+        aIdx++;
+    }
+    if (bIdx == vIdx || aIdx == vIdx) return 0.0;
+
+    double inB = MNBearingDegrees(coords[bIdx].coordinate, coords[vIdx].coordinate);
+    double outB = MNBearingDegrees(coords[vIdx].coordinate, coords[aIdx].coordinate);
+    return MNSignedAngleDelta(inB, outB);
+}
+
+static NSArray<MNManeuver *> *MNVerifyAndFilterManeuvers(NSArray<MNManeuver *> *rawMans,
+                                                         NSArray<CLLocation *> *coords,
+                                                         NSArray<NSNumber *> *cum) {
+    NSMutableArray<MNManeuver *> *clean = [NSMutableArray array];
+    for (MNManeuver *m in rawMans) {
+        if (m.isArrival) {
+            m.index = (NSInteger)clean.count;
+            [clean addObject:m];
+            continue;
+        }
+        if (m.isRoundabout) {
+            m.index = (NSInteger)clean.count;
+            [clean addObject:m];
+            continue;
+        }
+
+        double geoDelta = MNPolylineTurnAngleAtVertex(coords, cum, m.vertexIndex);
+        BOOL isStraightOrSlight = ([m.bandEmoji isEqualToString:@"⬆️"] ||
+                                   [m.bandEmoji isEqualToString:@"↖️"] ||
+                                   [m.bandEmoji isEqualToString:@"↗️"]);
+
+        // 1. Filter straight/slight road curves (< 22 deg) so watch stays silent on straight roads!
+        if (fabs(geoDelta) < 22.0 && isStraightOrSlight) {
+            continue;
+        }
+
+        // 2. Geometric Left/Right Cross-Check: actual road polyline angle ALWAYS overrides wrong text!
+        NSString *stName = (m.streetName.length > 0) ? m.streetName : @"đường phía trước";
+        BOOL looksLeft = ([m.bandEmoji isEqualToString:@"⬅️"] || [m.bandEmoji isEqualToString:@"↖️"] || [m.bandEmoji isEqualToString:@"↙️"]);
+        BOOL looksRight = ([m.bandEmoji isEqualToString:@"➡️"] || [m.bandEmoji isEqualToString:@"↗️"] || [m.bandEmoji isEqualToString:@"↘️"]);
+        BOOL looksStraight = [m.bandEmoji isEqualToString:@"⬆️"];
+
+        if (fabs(geoDelta) >= 145.0) {
+            m.bandEmoji = @"↩️";
+            m.sfSymbol = @"arrow.uturn.down";
+            m.shortAction = @"Quay đầu";
+            m.instruction = [NSString stringWithFormat:@"Quay đầu xe tại %@", stName];
+        } else if (geoDelta <= -32.0 && (looksRight || looksStraight)) {
+            m.bandEmoji = @"⬅️";
+            m.sfSymbol = @"arrow.turn.up.left";
+            m.shortAction = @"Rẽ trái";
+            m.instruction = [NSString stringWithFormat:@"Rẽ trái vào %@", stName];
+        } else if (geoDelta >= 32.0 && (looksLeft || looksStraight)) {
+            m.bandEmoji = @"➡️";
+            m.sfSymbol = @"arrow.turn.up.right";
+            m.shortAction = @"Rẽ phải";
+            m.instruction = [NSString stringWithFormat:@"Rẽ phải vào %@", stName];
+        } else if (geoDelta <= -22.0 && (looksRight || looksStraight)) {
+            m.bandEmoji = @"↖️";
+            m.sfSymbol = @"arrow.up.left";
+            m.shortAction = @"Chếch trái";
+            m.instruction = [NSString stringWithFormat:@"Đi chếch sang trái vào %@", stName];
+        } else if (geoDelta >= 22.0 && (looksLeft || looksStraight)) {
+            m.bandEmoji = @"↗️";
+            m.sfSymbol = @"arrow.up.right";
+            m.shortAction = @"Chếch phải";
+            m.instruction = [NSString stringWithFormat:@"Đi chếch sang phải vào %@", stName];
+        }
+
+        // Drop residual straight maneuvers after geometry check
+        if ([m.bandEmoji isEqualToString:@"⬆️"]) {
+            continue;
+        }
+
+        // 3. Deduplicate noisy double-maneuvers < 15m apart
+        MNManeuver *prev = clean.lastObject;
+        if (prev && !prev.isArrival && !prev.isRoundabout && fabs(m.distanceFromStart - prev.distanceFromStart) < 15.0) {
+            continue;
+        }
+
+        m.index = (NSInteger)clean.count;
+        [clean addObject:m];
+    }
+    return clean;
+}
+
+// ============================================================================
 // MNRoutingService Implementation
 // ============================================================================
 @implementation MNRoutingService
@@ -646,6 +749,7 @@ static NSString *MNExtractStreetFromInstruction(NSString *instruction) {
                 NSString *em, *sym, *act; BOOL arr = NO;
                 MNParseManeuverText(ins, NO, &em, &sym, &act, &arr);
                 m.bandEmoji = em; m.sfSymbol = sym; m.shortAction = act; m.isArrival = NO;
+                m.isRoundabout = [em isEqualToString:@"🔄"];
                 [mans addObject:m];
             }
         }
@@ -666,7 +770,7 @@ static NSString *MNExtractStreetFromInstruction(NSString *instruction) {
         out.allCoords = coords;
         out.cumDistances = cum;
         out.polyline = MNMakeMKPolyline(coords);
-        out.maneuvers = mans;
+        out.maneuvers = MNVerifyAndFilterManeuvers(mans, coords, cum);
         out.totalDistance = totalDist;
         out.expectedTime = MAX(60.0, durSec);
         out.destinationName = destName;
@@ -724,13 +828,27 @@ static NSString *MNExtractStreetFromInstruction(NSString *instruction) {
     *outInst = [NSString stringWithFormat:@"Tiếp tục đi thẳng trên %@", st];
 }
 
++ (BOOL)osrmRouteHasExpressway:(NSDictionary *)routeDict {
+    NSArray<NSString *> *bad = @[@"cao tốc", @"đường cao tốc", @"ct0", @"ct1", @"ct2", @"ct.", @"expressway", @"hầm thủ thiêm", @"hầm vượt sông sài gòn"];
+    NSArray *legs = [routeDict[@"legs"] isKindOfClass:[NSArray class]] ? routeDict[@"legs"] : @[];
+    for (NSDictionary *leg in legs) {
+        NSArray *steps = [leg[@"steps"] isKindOfClass:[NSArray class]] ? leg[@"steps"] : @[];
+        for (NSDictionary *st in steps) {
+            NSString *nm = [st[@"name"] isKindOfClass:[NSString class]] ? [st[@"name"] lowercaseString] : @"";
+            for (NSString *kw in bad) {
+                if ([nm containsString:kw]) return YES;
+            }
+        }
+    }
+    return NO;
+}
+
 + (void)calculateWithOSRMFrom:(CLLocationCoordinate2D)origin
                            to:(CLLocationCoordinate2D)destination
               destinationName:(NSString *)destName
                     waypoints:(NSArray<CLLocation *> *)waypoints
                     transport:(MNTransportMode)transport
                    completion:(void (^)(MNCalculatedRoute *, NSError *))completion {
-    NSString *profile = @"driving";
     NSMutableArray<NSString *> *coordParts = [NSMutableArray array];
     [coordParts addObject:[NSString stringWithFormat:@"%.6f,%.6f", origin.longitude, origin.latitude]];
     for (CLLocation *wp in waypoints) {
@@ -738,14 +856,15 @@ static NSString *MNExtractStreetFromInstruction(NSString *instruction) {
     }
     [coordParts addObject:[NSString stringWithFormat:@"%.6f,%.6f", destination.longitude, destination.latitude]];
 
-    NSString *excludeParam = (transport == MNTransportMotorbike) ? @"&exclude=motorway" : @"";
-    NSString *urlStr = [NSString stringWithFormat:@"https://router.project-osrm.org/route/v1/%@/%@?overview=full&geometries=polyline&steps=true%@",
-                        profile, [coordParts componentsJoinedByString:@";"], excludeParam];
+    // NOTE: Public router.project-osrm.org rejects &exclude=motorway with HTTP 400!
+    // Instead request alternatives=true and pick the safest non-expressway route for Motorbike.
+    NSString *urlStr = [NSString stringWithFormat:@"https://router.project-osrm.org/route/v1/driving/%@?overview=full&geometries=polyline&steps=true&alternatives=true",
+                        [coordParts componentsJoinedByString:@";"]];
 
     NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:urlStr]
                                                        cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
-                                                   timeoutInterval:6.0];
-    [req setValue:@"SEAFNavi-iOS/2.1" forHTTPHeaderField:@"User-Agent"];
+                                                   timeoutInterval:7.0];
+    [req setValue:@"SEAFNavi-iOS/2.2" forHTTPHeaderField:@"User-Agent"];
 
     [[[NSURLSession sharedSession] dataTaskWithRequest:req completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
         if (err || data.length == 0) {
@@ -764,6 +883,14 @@ static NSString *MNExtractStreetFromInstruction(NSString *instruction) {
         }
 
         NSDictionary *r0 = routes[0];
+        if (transport == MNTransportMotorbike) {
+            for (NSDictionary *cand in routes) {
+                if ([cand isKindOfClass:[NSDictionary class]] && ![self osrmRouteHasExpressway:cand]) {
+                    r0 = cand;
+                    break;
+                }
+            }
+        }
         NSString *geom = [r0[@"geometry"] isKindOfClass:[NSString class]] ? r0[@"geometry"] : @"";
         NSArray<CLLocation *> *coords = MNDecodeEncodedPolyline(geom, 1e5);
         if (coords.count < 2) {
@@ -785,9 +912,13 @@ static NSString *MNExtractStreetFromInstruction(NSString *instruction) {
             for (NSDictionary *st in legSteps) {
                 NSDictionary *man = [st[@"maneuver"] isKindOfClass:[NSDictionary class]] ? st[@"maneuver"] : nil;
                 if (!man) continue;
-                NSString *mType = [man[@"type"] isKindOfClass:[NSString class]] ? man[@"type"] : @"";
-                NSString *mMod = [man[@"modifier"] isKindOfClass:[NSString class]] ? man[@"modifier"] : @"";
-                if ([mType isEqualToString:@"depart"] || [mType isEqualToString:@"arrive"]) continue;
+                NSString *mType = [man[@"type"] isKindOfClass:[NSString class]] ? [man[@"type"] lowercaseString] : @"";
+                NSString *mMod = [man[@"modifier"] isKindOfClass:[NSString class]] ? [man[@"modifier"] lowercaseString] : @"";
+                // Skip depart, arrive, and duplicate exit roundabout (entry already specifies exit number!)
+                if ([mType isEqualToString:@"depart"] || [mType isEqualToString:@"arrive"] ||
+                    [mType isEqualToString:@"exit roundabout"] || [mType isEqualToString:@"exit rotary"]) {
+                    continue;
+                }
 
                 NSString *street = [st[@"name"] isKindOfClass:[NSString class]] ? st[@"name"] : @"";
                 NSInteger exitNum = [man[@"exit"] isKindOfClass:[NSNumber class]] ? [man[@"exit"] integerValue] : 0;
@@ -798,8 +929,8 @@ static NSString *MNExtractStreetFromInstruction(NSString *instruction) {
                 NSInteger vIdx = MNFindNearestVertexForward(coords, loc, cursor);
                 cursor = vIdx;
 
-                // Ignore trivial "new name" straight continuations unless it's a real turn
-                if ([mType isEqualToString:@"new name"] && ([mMod isEqualToString:@"straight"] || mMod.length == 0)) {
+                if (([mType isEqualToString:@"new name"] || [mType isEqualToString:@"continue"]) &&
+                    ([mMod isEqualToString:@"straight"] || mMod.length == 0)) {
                     continue;
                 }
 
@@ -815,6 +946,7 @@ static NSString *MNExtractStreetFromInstruction(NSString *instruction) {
                 mv.vertexIndex = vIdx;
                 mv.distanceFromStart = [cum[vIdx] doubleValue];
                 mv.isArrival = NO;
+                mv.isRoundabout = ([mType isEqualToString:@"roundabout"] || [mType isEqualToString:@"rotary"]);
                 [mans addObject:mv];
             }
         }
@@ -834,12 +966,12 @@ static NSString *MNExtractStreetFromInstruction(NSString *instruction) {
         out.allCoords = coords;
         out.cumDistances = cum;
         out.polyline = MNMakeMKPolyline(coords);
-        out.maneuvers = mans;
+        out.maneuvers = MNVerifyAndFilterManeuvers(mans, coords, cum);
         out.totalDistance = totalDist;
         out.expectedTime = MAX(60.0, durSec);
         out.destinationName = destName;
         out.destinationCoord = destination;
-        out.engineName = @"OpenStreetMap (Xe máy)";
+        out.engineName = (transport == MNTransportMotorbike) ? @"OpenStreetMap (Xe máy)" : @"OpenStreetMap (Ô tô)";
 
         dispatch_async(dispatch_get_main_queue(), ^{ completion(out, nil); });
     }] resume];
@@ -937,6 +1069,7 @@ static NSString *MNExtractStreetFromInstruction(NSString *instruction) {
             mv.vertexIndex = vIdx;
             mv.distanceFromStart = [cum[vIdx] doubleValue];
             mv.isArrival = NO;
+            mv.isRoundabout = [em isEqualToString:@"🔄"];
             [mans addObject:mv];
         }
 
@@ -955,7 +1088,7 @@ static NSString *MNExtractStreetFromInstruction(NSString *instruction) {
         out.allCoords = coords;
         out.cumDistances = cum;
         out.polyline = chosen.polyline;
-        out.maneuvers = mans;
+        out.maneuvers = MNVerifyAndFilterManeuvers(mans, coords, cum);
         out.totalDistance = totalDist;
         out.expectedTime = (transport == MNTransportMotorbike) ? MAX(60.0, chosen.expectedTravelTime * 0.92) : chosen.expectedTravelTime;
         out.destinationName = destName;

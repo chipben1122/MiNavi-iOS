@@ -37,73 +37,150 @@ NSString *MNShortenStreet(NSString *street) {
 
 // ============================================================================
 // Giant Solid White Block Arrows (5x4 Geometric Matrix: █/■ + ◢ ◣ ◤ ◥ + 　)
-// Inspired directly by Huawei Band / Mi Band high-contrast AMOLED display
+// Supports exact 90° Clockwise Matrix Rotation for Left-Wrist Motorbike Grip!
 // ============================================================================
-NSString *MNBlockWhiteArrow(NSString *bandEmoji, BOOL useSquareBlock) {
-    NSString *b = useSquareBlock ? @"■" : @"█";
-    NSString *raw = nil;
-
-    if ([bandEmoji isEqualToString:@"⬅️"]) {
-        // Symmetric Left Turn (5x4)
-        raw = @"　◢\n◢███◣\n◥█　　█\n　◥　　█";
-    } else if ([bandEmoji isEqualToString:@"➡️"]) {
-        // Symmetric Right Turn (5x4)
-        raw = @"　　　◣\n◢███◣\n█　　█◤\n█　　◤";
-    } else if ([bandEmoji isEqualToString:@"↩️"]) {
-        // U-Turn (5x4, exact classic block silhouette)
-        raw = @"　◢██◣\n　█　　█\n◥█◤　█\n　　　　█";
-    } else if ([bandEmoji isEqualToString:@"↖️"] || [bandEmoji isEqualToString:@"↙️"]) {
-        // Slight Left / Bear Left
-        raw = @"██◤\n██◣\n◤◥█◣\n　　　█";
-    } else if ([bandEmoji isEqualToString:@"↗️"] || [bandEmoji isEqualToString:@"↘️"]) {
-        // Slight Right / Bear Right
-        raw = @"　　◥██\n　　◢██\n　◢█◤◥\n　█";
-    } else if ([bandEmoji isEqualToString:@"🔄"]) {
-        // Roundabout with right exit arrow
-        raw = @"　◢█◣\n　█　█◣\n　◥██◤\n　　█";
-    } else if ([bandEmoji isEqualToString:@"🏁"]) {
-        // Bold Map Pin (Arrive)
-        raw = @"　◢██◣\n　█　　█\n　◥██◤\n　　◥◤";
-    } else {
-        // Straight Ahead (symmetric chunky up-arrow)
-        raw = @"　◢◣\n◢██◣\n　██\n　██";
-    }
-
-    if (useSquareBlock) {
-        return [raw stringByReplacingOccurrencesOfString:@"█" withString:b];
-    }
-    return raw;
+static NSString *MNRotateToken90CW(NSString *tok) {
+    if ([tok isEqualToString:@"SE"]) return @"SW";
+    if ([tok isEqualToString:@"SW"]) return @"NW";
+    if ([tok isEqualToString:@"NW"]) return @"NE";
+    if ([tok isEqualToString:@"NE"]) return @"SE";
+    return tok;
 }
 
-NSString *MNGiant3LineArrow(NSString *bandEmoji) {
+static NSString *MNTokenToGlyph(NSString *tok, NSString *blockGlyph) {
+    if ([tok isEqualToString:@"F"])  return blockGlyph;
+    if ([tok isEqualToString:@"SE"]) return @"◢";
+    if ([tok isEqualToString:@"SW"]) return @"◣";
+    if ([tok isEqualToString:@"NW"]) return @"◤";
+    if ([tok isEqualToString:@"NE"]) return @"◥";
+    return @"　";
+}
+
+NSString *MNBlockWhiteArrow(NSString *bandEmoji, BOOL useSquareBlock, BOOL rotateLeftWrist) {
+    NSArray<NSArray<NSString *> *> *grid = nil;
+
     if ([bandEmoji isEqualToString:@"⬅️"]) {
-        return @"　 ／\n◀━━━━\n　 ＼";
+        grid = @[
+            @[@".",  @"SE", @".",  @".",  @"."],
+            @[@"SE", @"F",  @"F",  @"F",  @"SW"],
+            @[@"NE", @"F",  @".",  @".",  @"F"],
+            @[@".",  @"NE", @".",  @".",  @"F"]
+        ];
+    } else if ([bandEmoji isEqualToString:@"➡️"]) {
+        grid = @[
+            @[@".",  @".",  @".",  @"SW", @"."],
+            @[@"SE", @"F",  @"F",  @"F",  @"SW"],
+            @[@"F",  @".",  @".",  @"F",  @"NW"],
+            @[@"F",  @".",  @".",  @"NW", @"."]
+        ];
+    } else if ([bandEmoji isEqualToString:@"↩️"]) {
+        grid = @[
+            @[@".",  @"SE", @"F",  @"F",  @"SW"],
+            @[@".",  @"F",  @".",  @".",  @"F"],
+            @[@"NE", @"F",  @"NW", @".",  @"F"],
+            @[@".",  @".",  @".",  @".",  @"F"]
+        ];
+    } else if ([bandEmoji isEqualToString:@"↖️"] || [bandEmoji isEqualToString:@"↙️"]) {
+        grid = @[
+            @[@"F",  @"F",  @"NW", @".",  @"."],
+            @[@"F",  @"F",  @"SW", @".",  @"."],
+            @[@"NW", @"NE", @"F",  @"SW", @"."],
+            @[@".",  @".",  @".",  @"F",  @"."]
+        ];
+    } else if ([bandEmoji isEqualToString:@"↗️"] || [bandEmoji isEqualToString:@"↘️"]) {
+        grid = @[
+            @[@".",  @".",  @"NE", @"F",  @"F"],
+            @[@".",  @".",  @"SE", @"F",  @"F"],
+            @[@".",  @"SE", @"F",  @"NW", @"NE"],
+            @[@".",  @"F",  @".",  @".",  @"."]
+        ];
+    } else if ([bandEmoji isEqualToString:@"🔄"]) {
+        grid = @[
+            @[@".",  @"SE", @"F",  @"SW", @"."],
+            @[@".",  @"F",  @".",  @"F",  @"SW"],
+            @[@".",  @"NE", @"F",  @"F",  @"NW"],
+            @[@".",  @".",  @"F",  @".",  @"."]
+        ];
+    } else if ([bandEmoji isEqualToString:@"🏁"]) {
+        grid = @[
+            @[@".",  @"SE", @"F",  @"F",  @"SW"],
+            @[@".",  @"F",  @".",  @".",  @"F"],
+            @[@".",  @"NE", @"F",  @"F",  @"NW"],
+            @[@".",  @".",  @"NE", @"NW", @"."]
+        ];
+    } else {
+        grid = @[
+            @[@".",  @"SE", @"SW", @"."],
+            @[@"SE", @"F",  @"F",  @"SW"],
+            @[@".",  @"F",  @"F",  @"."],
+            @[@".",  @"F",  @"F",  @"."]
+        ];
     }
-    if ([bandEmoji isEqualToString:@"➡️"]) {
-        return @"　　 ＼\n━━━━▶\n　　 ／";
+
+    // Apply exact 90° Clockwise matrix rotation when Left-Wrist Motorbike mode is ON!
+    // (Skip rotating the Arrival map pin so the pin icon stays recognizable)
+    if (rotateLeftWrist && ![bandEmoji isEqualToString:@"🏁"]) {
+        NSInteger R = (NSInteger)grid.count;
+        NSInteger C = (NSInteger)grid[0].count;
+        NSMutableArray<NSArray<NSString *> *> *rot = [NSMutableArray arrayWithCapacity:C];
+        for (NSInteger c = 0; c < C; c++) {
+            NSMutableArray<NSString *> *row = [NSMutableArray arrayWithCapacity:R];
+            for (NSInteger r = 0; r < R; r++) {
+                NSString *srcTok = grid[R - 1 - r][c];
+                [row addObject:MNRotateToken90CW(srcTok)];
+            }
+            [rot addObject:row];
+        }
+        grid = rot;
     }
-    if ([bandEmoji isEqualToString:@"↖️"] || [bandEmoji isEqualToString:@"↙️"]) {
-        return @"◀━━┓\n　　┃";
+
+    NSString *blockGlyph = useSquareBlock ? @"■" : @"█";
+    NSMutableArray<NSString *> *lines = [NSMutableArray arrayWithCapacity:grid.count];
+    for (NSArray<NSString *> *row in grid) {
+        // Trim trailing empty cells so watch lines stay compact
+        NSInteger lastNonEmpty = -1;
+        for (NSInteger i = (NSInteger)row.count - 1; i >= 0; i--) {
+            if (![row[i] isEqualToString:@"."]) {
+                lastNonEmpty = i;
+                break;
+            }
+        }
+        if (lastNonEmpty < 0) continue;
+        NSMutableString *line = [NSMutableString string];
+        for (NSInteger i = 0; i <= lastNonEmpty; i++) {
+            [line appendString:MNTokenToGlyph(row[i], blockGlyph)];
+        }
+        [lines addObject:line];
     }
-    if ([bandEmoji isEqualToString:@"↗️"] || [bandEmoji isEqualToString:@"↘️"]) {
-        return @"┏━━▶\n┃";
+    return [lines componentsJoinedByString:@"\n"];
+}
+
+NSString *MNGiant3LineArrow(NSString *bandEmoji, BOOL rotateLeftWrist) {
+    if (rotateLeftWrist) {
+        if ([bandEmoji isEqualToString:@"⬅️"]) return @"　 ▲\n　 ┃\n━━┛";
+        if ([bandEmoji isEqualToString:@"➡️"]) return @"━━┓\n　 ┃\n　 ▼";
+        if ([bandEmoji isEqualToString:@"↩️"]) return @"◀━━┓\n━━━┛";
+        if ([bandEmoji isEqualToString:@"↖️"] || [bandEmoji isEqualToString:@"↙️"]) return @"　▲\n━━┛";
+        if ([bandEmoji isEqualToString:@"↗️"] || [bandEmoji isEqualToString:@"↘️"]) return @"━━┓\n　▼";
+        if ([bandEmoji isEqualToString:@"🔄"]) return @"┏━━┓\n┗━━▶";
+        if ([bandEmoji isEqualToString:@"🏁"]) return @"🏁  🏁  🏁";
+        return @"━━━━▶";
     }
-    if ([bandEmoji isEqualToString:@"↩️"]) {
-        return @"┏━━┓\n▼　┃\n　　┃";
-    }
-    if ([bandEmoji isEqualToString:@"🔄"]) {
-        return @"┏━━▶\n◀━━┛";
-    }
-    if ([bandEmoji isEqualToString:@"🏁"]) {
-        return @"🏁  🏁  🏁";
-    }
+    if ([bandEmoji isEqualToString:@"⬅️"]) return @"　 ／\n◀━━━━\n　 ＼";
+    if ([bandEmoji isEqualToString:@"➡️"]) return @"　　 ＼\n━━━━▶\n　　 ／";
+    if ([bandEmoji isEqualToString:@"↖️"] || [bandEmoji isEqualToString:@"↙️"]) return @"◀━━┓\n　　┃";
+    if ([bandEmoji isEqualToString:@"↗️"] || [bandEmoji isEqualToString:@"↘️"]) return @"┏━━▶\n┃";
+    if ([bandEmoji isEqualToString:@"↩️"]) return @"┏━━┓\n▼　┃\n　　┃";
+    if ([bandEmoji isEqualToString:@"🔄"]) return @"┏━━▶\n◀━━┛";
+    if ([bandEmoji isEqualToString:@"🏁"]) return @"🏁  🏁  🏁";
     return @"　 ▲\n　 ┃\n　 ┃";
 }
 
+// Priority-ordered Vietnamese + English maneuver text parser (explicit turns checked BEFORE lane hints!)
 void MNParseManeuverText(NSString *instruction, BOOL isLast, NSString **outEmoji, NSString **outSymbol, NSString **outAction, BOOL *outArrive) {
     NSString *s = instruction.lowercaseString ?: @"";
     *outArrive = NO;
-    if (isLast && ([s containsString:@"đích"] || [s containsString:@"đến"] || [s containsString:@"destination"] || [s containsString:@"arrive"])) {
+    if (isLast && ([s containsString:@"đích"] || [s containsString:@"đến nơi"] || [s containsString:@"destination"] || [s containsString:@"arrive"])) {
         *outEmoji = @"🏁"; *outSymbol = @"flag.checkered"; *outAction = @"Đến nơi"; *outArrive = YES;
         return;
     }
@@ -113,29 +190,36 @@ void MNParseManeuverText(NSString *instruction, BOOL isLast, NSString **outEmoji
     if ([s containsString:@"vòng xuyến"] || [s containsString:@"bùng binh"] || [s containsString:@"roundabout"] || [s containsString:@"rotary"]) {
         *outEmoji = @"🔄"; *outSymbol = @"arrow.triangle.2.circlepath"; *outAction = @"Vào vòng xuyến"; return;
     }
+    // Check explicit sharp/turn keywords FIRST so "Giữ bên trái rồi rẽ phải" NEVER misclassifies as left!
     if ([s containsString:@"ngoặt gấp sang trái"] || [s containsString:@"sharp left"]) {
         *outEmoji = @"↙️"; *outSymbol = @"arrow.down.left"; *outAction = @"Ngoặt trái"; return;
     }
     if ([s containsString:@"ngoặt gấp sang phải"] || [s containsString:@"sharp right"]) {
         *outEmoji = @"↘️"; *outSymbol = @"arrow.down.right"; *outAction = @"Ngoặt phải"; return;
     }
-    if ([s containsString:@"chếch sang trái"] || [s containsString:@"chếch trái"] || [s containsString:@"nhẹ sang trái"] || [s containsString:@"slight left"] || [s containsString:@"keep left"] || [s containsString:@"phía bên trái"]) {
-        *outEmoji = @"↖️"; *outSymbol = @"arrow.up.left"; *outAction = @"Chếch trái"; return;
-    }
-    if ([s containsString:@"chếch sang phải"] || [s containsString:@"chếch phải"] || [s containsString:@"nhẹ sang phải"] || [s containsString:@"slight right"] || [s containsString:@"keep right"] || [s containsString:@"phía bên phải"]) {
-        *outEmoji = @"↗️"; *outSymbol = @"arrow.up.right"; *outAction = @"Chếch phải"; return;
-    }
-    if ([s containsString:@"rẽ trái"] || [s containsString:@"sang trái"] || [s containsString:@"turn left"] || [s containsString:@"left"]) {
+    if ([s containsString:@"rẽ trái"] || [s containsString:@"turn left"]) {
         *outEmoji = @"⬅️"; *outSymbol = @"arrow.turn.up.left"; *outAction = @"Rẽ trái"; return;
     }
-    if ([s containsString:@"rẽ phải"] || [s containsString:@"sang phải"] || [s containsString:@"turn right"] || [s containsString:@"right"]) {
+    if ([s containsString:@"rẽ phải"] || [s containsString:@"turn right"]) {
+        *outEmoji = @"➡️"; *outSymbol = @"arrow.turn.up.right"; *outAction = @"Rẽ phải"; return;
+    }
+    if ([s containsString:@"chếch sang trái"] || [s containsString:@"chếch trái"] || [s containsString:@"nhẹ sang trái"] || [s containsString:@"slight left"] || [s containsString:@"keep left"]) {
+        *outEmoji = @"↖️"; *outSymbol = @"arrow.up.left"; *outAction = @"Chếch trái"; return;
+    }
+    if ([s containsString:@"chếch sang phải"] || [s containsString:@"chếch phải"] || [s containsString:@"nhẹ sang phải"] || [s containsString:@"slight right"] || [s containsString:@"keep right"]) {
+        *outEmoji = @"↗️"; *outSymbol = @"arrow.up.right"; *outAction = @"Chếch phải"; return;
+    }
+    if ([s containsString:@"sang trái"]) {
+        *outEmoji = @"⬅️"; *outSymbol = @"arrow.turn.up.left"; *outAction = @"Rẽ trái"; return;
+    }
+    if ([s containsString:@"sang phải"]) {
         *outEmoji = @"➡️"; *outSymbol = @"arrow.turn.up.right"; *outAction = @"Rẽ phải"; return;
     }
     *outEmoji = @"⬆️"; *outSymbol = @"arrow.up"; *outAction = @"Đi thẳng";
 }
 
 // ============================================================================
-// MNSettings (SEAFNavi v2.1)
+// MNSettings (SEAFNavi v2.2)
 // ============================================================================
 @implementation MNSettings
 
@@ -149,27 +233,30 @@ void MNParseManeuverText(NSString *instruction, BOOL isLast, NSString **outEmoji
 - (instancetype)init {
     if ((self = [super init])) {
         [[NSUserDefaults standardUserDefaults] registerDefaults:@{
-            @"seaf.v21.watchStyle": @(MNWatchStyleBlockWhite),
-            @"seaf.v21.mapTheme": @(MNMapThemeLight),
-            @"seaf.v21.simSpeedKmh": @(20),
-            @"seaf.v21.routingSource": @(MNRoutingSourceAuto),
-            @"seaf.v21.googleAPIKey": @"",
-            @"seaf.v21.alert500m": @(NO),
-            @"seaf.v21.alert300m": @(YES),
-            @"seaf.v21.alert200m": @(YES),
-            @"seaf.v21.alert100m": @(YES),
-            @"seaf.v21.alert50m": @(YES),
-            @"seaf.v21.alert30m": @(NO),
-            @"seaf.v21.showStreetName": @(YES),
-            @"seaf.v21.shortenStreet": @(YES),
-            @"seaf.v21.showETA": @(NO),
-            @"seaf.v21.showNextTurnClose": @(YES),
-            @"seaf.v21.announceAfterTurn": @(YES),
-            @"seaf.v21.showSpeedOnWatch": @(NO),
-            @"seaf.v21.cooldownSec": @(5),
-            @"seaf.v21.voiceEnabled": @(YES),
-            @"seaf.v21.voiceSpeed": @(1),
-            @"seaf.v21.autoStartShare": @(YES)
+            @"seaf.v22.watchStyle": @(MNWatchStyleBlockWhite),
+            @"seaf.v22.watchWearMode": @(MNWatchWearNormal),
+            @"seaf.v22.powerMode": @(MNPowerModeAlwaysOn),
+            @"seaf.v22.mapTheme": @(MNMapThemeLight),
+            @"seaf.v22.simSpeedKmh": @(20),
+            @"seaf.v22.routingSource": @(MNRoutingSourceAuto),
+            @"seaf.v22.googleAPIKey": @"",
+            @"seaf.v22.alert500m": @(NO),
+            @"seaf.v22.alert300m": @(YES),
+            @"seaf.v22.alert200m": @(YES),
+            @"seaf.v22.alert100m": @(YES),
+            @"seaf.v22.alert50m": @(YES),
+            @"seaf.v22.alert30m": @(NO),
+            @"seaf.v22.onlyNotifyBeforeTurns": @(YES),
+            @"seaf.v22.showStreetName": @(YES),
+            @"seaf.v22.shortenStreet": @(YES),
+            @"seaf.v22.showETA": @(NO),
+            @"seaf.v22.showNextTurnClose": @(YES),
+            @"seaf.v22.announceAfterTurn": @(NO),
+            @"seaf.v22.showSpeedOnWatch": @(NO),
+            @"seaf.v22.cooldownSec": @(5),
+            @"seaf.v22.voiceEnabled": @(YES),
+            @"seaf.v22.voiceSpeed": @(1),
+            @"seaf.v22.autoStartShare": @(YES)
         }];
     }
     return self;
@@ -178,81 +265,93 @@ void MNParseManeuverText(NSString *instruction, BOOL isLast, NSString **outEmoji
 - (NSUserDefaults *)ud { return [NSUserDefaults standardUserDefaults]; }
 
 - (MNWatchStyle)watchStyle {
-    NSInteger v = [[self ud] integerForKey:@"seaf.v21.watchStyle"];
+    NSInteger v = [[self ud] integerForKey:@"seaf.v22.watchStyle"];
     if (v < 0 || v > MNWatchStyleMinimal) return MNWatchStyleBlockWhite;
     return (MNWatchStyle)v;
 }
-- (void)setWatchStyle:(MNWatchStyle)v { [[self ud] setInteger:v forKey:@"seaf.v21.watchStyle"]; }
+- (void)setWatchStyle:(MNWatchStyle)v { [[self ud] setInteger:v forKey:@"seaf.v22.watchStyle"]; }
+
+- (MNWatchWearMode)watchWearMode {
+    return ([[self ud] integerForKey:@"seaf.v22.watchWearMode"] == MNWatchWearLeftWrist) ? MNWatchWearLeftWrist : MNWatchWearNormal;
+}
+- (void)setWatchWearMode:(MNWatchWearMode)v { [[self ud] setInteger:v forKey:@"seaf.v22.watchWearMode"]; }
+
+- (MNPowerMode)powerMode {
+    return ([[self ud] integerForKey:@"seaf.v22.powerMode"] == MNPowerModeBatterySaver) ? MNPowerModeBatterySaver : MNPowerModeAlwaysOn;
+}
+- (void)setPowerMode:(MNPowerMode)v { [[self ud] setInteger:v forKey:@"seaf.v22.powerMode"]; }
 
 - (MNMapTheme)mapTheme {
-    NSInteger v = [[self ud] integerForKey:@"seaf.v21.mapTheme"];
-    return (v == MNMapThemeDark) ? MNMapThemeDark : MNMapThemeLight;
+    return ([[self ud] integerForKey:@"seaf.v22.mapTheme"] == MNMapThemeDark) ? MNMapThemeDark : MNMapThemeLight;
 }
-- (void)setMapTheme:(MNMapTheme)v { [[self ud] setInteger:v forKey:@"seaf.v21.mapTheme"]; }
+- (void)setMapTheme:(MNMapTheme)v { [[self ud] setInteger:v forKey:@"seaf.v22.mapTheme"]; }
 
 - (NSInteger)simSpeedKmh {
-    NSInteger v = [[self ud] integerForKey:@"seaf.v21.simSpeedKmh"];
+    NSInteger v = [[self ud] integerForKey:@"seaf.v22.simSpeedKmh"];
     if (v != 10 && v != 20 && v != 35 && v != 55) return 20;
     return v;
 }
-- (void)setSimSpeedKmh:(NSInteger)v { [[self ud] setInteger:v forKey:@"seaf.v21.simSpeedKmh"]; }
+- (void)setSimSpeedKmh:(NSInteger)v { [[self ud] setInteger:v forKey:@"seaf.v22.simSpeedKmh"]; }
 
-- (MNRoutingSource)routingSource { return (MNRoutingSource)[[self ud] integerForKey:@"seaf.v21.routingSource"]; }
-- (void)setRoutingSource:(MNRoutingSource)v { [[self ud] setInteger:v forKey:@"seaf.v21.routingSource"]; }
+- (MNRoutingSource)routingSource { return (MNRoutingSource)[[self ud] integerForKey:@"seaf.v22.routingSource"]; }
+- (void)setRoutingSource:(MNRoutingSource)v { [[self ud] setInteger:v forKey:@"seaf.v22.routingSource"]; }
 
-- (NSString *)googleAPIKey { return [[self ud] stringForKey:@"seaf.v21.googleAPIKey"] ?: @""; }
-- (void)setGoogleAPIKey:(NSString *)v { [[self ud] setObject:(v ?: @"") forKey:@"seaf.v21.googleAPIKey"]; }
+- (NSString *)googleAPIKey { return [[self ud] stringForKey:@"seaf.v22.googleAPIKey"] ?: @""; }
+- (void)setGoogleAPIKey:(NSString *)v { [[self ud] setObject:(v ?: @"") forKey:@"seaf.v22.googleAPIKey"]; }
 
-- (BOOL)alert500m { return [[self ud] boolForKey:@"seaf.v21.alert500m"]; }
-- (void)setAlert500m:(BOOL)v { [[self ud] setBool:v forKey:@"seaf.v21.alert500m"]; }
+- (BOOL)alert500m { return [[self ud] boolForKey:@"seaf.v22.alert500m"]; }
+- (void)setAlert500m:(BOOL)v { [[self ud] setBool:v forKey:@"seaf.v22.alert500m"]; }
 
-- (BOOL)alert300m { return [[self ud] boolForKey:@"seaf.v21.alert300m"]; }
-- (void)setAlert300m:(BOOL)v { [[self ud] setBool:v forKey:@"seaf.v21.alert300m"]; }
+- (BOOL)alert300m { return [[self ud] boolForKey:@"seaf.v22.alert300m"]; }
+- (void)setAlert300m:(BOOL)v { [[self ud] setBool:v forKey:@"seaf.v22.alert300m"]; }
 
-- (BOOL)alert200m { return [[self ud] boolForKey:@"seaf.v21.alert200m"]; }
-- (void)setAlert200m:(BOOL)v { [[self ud] setBool:v forKey:@"seaf.v21.alert200m"]; }
+- (BOOL)alert200m { return [[self ud] boolForKey:@"seaf.v22.alert200m"]; }
+- (void)setAlert200m:(BOOL)v { [[self ud] setBool:v forKey:@"seaf.v22.alert200m"]; }
 
-- (BOOL)alert100m { return [[self ud] boolForKey:@"seaf.v21.alert100m"]; }
-- (void)setAlert100m:(BOOL)v { [[self ud] setBool:v forKey:@"seaf.v21.alert100m"]; }
+- (BOOL)alert100m { return [[self ud] boolForKey:@"seaf.v22.alert100m"]; }
+- (void)setAlert100m:(BOOL)v { [[self ud] setBool:v forKey:@"seaf.v22.alert100m"]; }
 
-- (BOOL)alert50m { return [[self ud] boolForKey:@"seaf.v21.alert50m"]; }
-- (void)setAlert50m:(BOOL)v { [[self ud] setBool:v forKey:@"seaf.v21.alert50m"]; }
+- (BOOL)alert50m { return [[self ud] boolForKey:@"seaf.v22.alert50m"]; }
+- (void)setAlert50m:(BOOL)v { [[self ud] setBool:v forKey:@"seaf.v22.alert50m"]; }
 
-- (BOOL)alert30m { return [[self ud] boolForKey:@"seaf.v21.alert30m"]; }
-- (void)setAlert30m:(BOOL)v { [[self ud] setBool:v forKey:@"seaf.v21.alert30m"]; }
+- (BOOL)alert30m { return [[self ud] boolForKey:@"seaf.v22.alert30m"]; }
+- (void)setAlert30m:(BOOL)v { [[self ud] setBool:v forKey:@"seaf.v22.alert30m"]; }
 
-- (BOOL)showStreetName { return [[self ud] boolForKey:@"seaf.v21.showStreetName"]; }
-- (void)setShowStreetName:(BOOL)v { [[self ud] setBool:v forKey:@"seaf.v21.showStreetName"]; }
+- (BOOL)onlyNotifyBeforeTurns { return [[self ud] boolForKey:@"seaf.v22.onlyNotifyBeforeTurns"]; }
+- (void)setOnlyNotifyBeforeTurns:(BOOL)v { [[self ud] setBool:v forKey:@"seaf.v22.onlyNotifyBeforeTurns"]; }
 
-- (BOOL)shortenStreetPrefix { return [[self ud] boolForKey:@"seaf.v21.shortenStreet"]; }
-- (void)setShortenStreetPrefix:(BOOL)v { [[self ud] setBool:v forKey:@"seaf.v21.shortenStreet"]; }
+- (BOOL)showStreetName { return [[self ud] boolForKey:@"seaf.v22.showStreetName"]; }
+- (void)setShowStreetName:(BOOL)v { [[self ud] setBool:v forKey:@"seaf.v22.showStreetName"]; }
 
-- (BOOL)showETA { return [[self ud] boolForKey:@"seaf.v21.showETA"]; }
-- (void)setShowETA:(BOOL)v { [[self ud] setBool:v forKey:@"seaf.v21.showETA"]; }
+- (BOOL)shortenStreetPrefix { return [[self ud] boolForKey:@"seaf.v22.shortenStreet"]; }
+- (void)setShortenStreetPrefix:(BOOL)v { [[self ud] setBool:v forKey:@"seaf.v22.shortenStreet"]; }
 
-- (BOOL)showNextTurnWhenClose { return [[self ud] boolForKey:@"seaf.v21.showNextTurnClose"]; }
-- (void)setShowNextTurnWhenClose:(BOOL)v { [[self ud] setBool:v forKey:@"seaf.v21.showNextTurnClose"]; }
+- (BOOL)showETA { return [[self ud] boolForKey:@"seaf.v22.showETA"]; }
+- (void)setShowETA:(BOOL)v { [[self ud] setBool:v forKey:@"seaf.v22.showETA"]; }
 
-- (BOOL)announceAfterTurn { return [[self ud] boolForKey:@"seaf.v21.announceAfterTurn"]; }
-- (void)setAnnounceAfterTurn:(BOOL)v { [[self ud] setBool:v forKey:@"seaf.v21.announceAfterTurn"]; }
+- (BOOL)showNextTurnWhenClose { return [[self ud] boolForKey:@"seaf.v22.showNextTurnClose"]; }
+- (void)setShowNextTurnWhenClose:(BOOL)v { [[self ud] setBool:v forKey:@"seaf.v22.showNextTurnClose"]; }
 
-- (BOOL)showSpeedOnWatch { return [[self ud] boolForKey:@"seaf.v21.showSpeedOnWatch"]; }
-- (void)setShowSpeedOnWatch:(BOOL)v { [[self ud] setBool:v forKey:@"seaf.v21.showSpeedOnWatch"]; }
+- (BOOL)announceAfterTurn { return [[self ud] boolForKey:@"seaf.v22.announceAfterTurn"]; }
+- (void)setAnnounceAfterTurn:(BOOL)v { [[self ud] setBool:v forKey:@"seaf.v22.announceAfterTurn"]; }
+
+- (BOOL)showSpeedOnWatch { return [[self ud] boolForKey:@"seaf.v22.showSpeedOnWatch"]; }
+- (void)setShowSpeedOnWatch:(BOOL)v { [[self ud] setBool:v forKey:@"seaf.v22.showSpeedOnWatch"]; }
 
 - (NSInteger)cooldownSeconds {
-    NSInteger c = [[self ud] integerForKey:@"seaf.v21.cooldownSec"];
+    NSInteger c = [[self ud] integerForKey:@"seaf.v22.cooldownSec"];
     return (c >= 2 && c <= 20) ? c : 5;
 }
-- (void)setCooldownSeconds:(NSInteger)v { [[self ud] setInteger:v forKey:@"seaf.v21.cooldownSec"]; }
+- (void)setCooldownSeconds:(NSInteger)v { [[self ud] setInteger:v forKey:@"seaf.v22.cooldownSec"]; }
 
-- (BOOL)voiceEnabled { return [[self ud] boolForKey:@"seaf.v21.voiceEnabled"]; }
-- (void)setVoiceEnabled:(BOOL)v { [[self ud] setBool:v forKey:@"seaf.v21.voiceEnabled"]; }
+- (BOOL)voiceEnabled { return [[self ud] boolForKey:@"seaf.v22.voiceEnabled"]; }
+- (void)setVoiceEnabled:(BOOL)v { [[self ud] setBool:v forKey:@"seaf.v22.voiceEnabled"]; }
 
-- (NSInteger)voiceSpeedLevel { return [[self ud] integerForKey:@"seaf.v21.voiceSpeed"]; }
-- (void)setVoiceSpeedLevel:(NSInteger)v { [[self ud] setInteger:v forKey:@"seaf.v21.voiceSpeed"]; }
+- (NSInteger)voiceSpeedLevel { return [[self ud] integerForKey:@"seaf.v22.voiceSpeed"]; }
+- (void)setVoiceSpeedLevel:(NSInteger)v { [[self ud] setInteger:v forKey:@"seaf.v22.voiceSpeed"]; }
 
-- (BOOL)autoStartOnGoogleShare { return [[self ud] boolForKey:@"seaf.v21.autoStartShare"]; }
-- (void)setAutoStartOnGoogleShare:(BOOL)v { [[self ud] setBool:v forKey:@"seaf.v21.autoStartShare"]; }
+- (BOOL)autoStartOnGoogleShare { return [[self ud] boolForKey:@"seaf.v22.autoStartShare"]; }
+- (void)setAutoStartOnGoogleShare:(BOOL)v { [[self ud] setBool:v forKey:@"seaf.v22.autoStartShare"]; }
 
 - (NSArray<NSNumber *> *)enabledAlertDistancesDescending {
     NSMutableArray<NSNumber *> *arr = [NSMutableArray array];
@@ -280,6 +379,18 @@ void MNParseManeuverText(NSString *instruction, BOOL isLast, NSString **outEmoji
     }
 }
 
+- (NSString *)watchWearTitle:(MNWatchWearMode)mode {
+    return (mode == MNWatchWearLeftWrist)
+        ? @"🏍️ Đeo tay trái lái xe (Xoay mũi tên 90°)"
+        : @"✋ Đeo bình thường (Hiển thị dọc)";
+}
+
+- (NSString *)powerModeTitle:(MNPowerMode)mode {
+    return (mode == MNPowerModeBatterySaver)
+        ? @"🔋 Tiết kiệm pin (Khoá màn bỏ túi, vẫn rung Band)"
+        : @"🔆 Màn hình luôn bật (Kẹp giá đỡ xe máy)";
+}
+
 - (NSString *)mapThemeTitle:(MNMapTheme)theme {
     return (theme == MNMapThemeDark) ? @"🌙 Bản đồ 2D Tối (Ban đêm)" : @"☀️ Bản đồ 2D Sáng (Ban ngày)";
 }
@@ -302,7 +413,7 @@ void MNParseManeuverText(NSString *instruction, BOOL isLast, NSString **outEmoji
 @end
 
 // ============================================================================
-// MNNotificationManager (SEAFNavi ANCS + Vietnamese Voice)
+// MNNotificationManager (SEAFNavi v2.2 ANCS + Vietnamese Voice)
 // ============================================================================
 @interface MNNotificationManager ()
 @property (nonatomic, assign) NSInteger slotToggle;
@@ -347,6 +458,7 @@ void MNParseManeuverText(NSString *instruction, BOOL isLast, NSString **outEmoji
                  outSubtitle:(NSString **)outSubtitle
                      outBody:(NSString **)outBody {
     MNSettings *cfg = [MNSettings shared];
+    BOOL leftWrist = (cfg.watchWearMode == MNWatchWearLeftWrist);
     NSString *dText = MNFormatDistance(distToTurn);
     NSString *dUpper = [dText uppercaseString];
     NSString *rawStreet = maneuver.streetName.length > 0 ? maneuver.streetName : maneuver.instruction;
@@ -359,7 +471,7 @@ void MNParseManeuverText(NSString *instruction, BOOL isLast, NSString **outEmoji
     if (maneuver.isArrival) {
         if (cfg.watchStyle == MNWatchStyleBlockWhite || cfg.watchStyle == MNWatchStyleBlockSquare) {
             title = @"🏁 ĐÃ ĐẾN NƠI";
-            [bodyLines addObject:MNBlockWhiteArrow(@"🏁", cfg.watchStyle == MNWatchStyleBlockSquare)];
+            [bodyLines addObject:MNBlockWhiteArrow(@"🏁", cfg.watchStyle == MNWatchStyleBlockSquare, leftWrist)];
         } else {
             title = @"🏁🏁  ĐÃ ĐẾN NƠI!";
         }
@@ -376,14 +488,12 @@ void MNParseManeuverText(NSString *instruction, BOOL isLast, NSString **outEmoji
             BOOL useSq = (cfg.watchStyle == MNWatchStyleBlockSquare);
             NSString *actUpper = maneuver.shortAction.uppercaseString;
             if ([maneuver.bandEmoji isEqualToString:@"↩️"] || [maneuver.bandEmoji isEqualToString:@"🔄"]) {
-                // Clean 2-line centered header like photo 1: "↩️ QUAY ĐẦU" + subtitle "50 m"
                 title = [NSString stringWithFormat:@"%@ %@", maneuver.bandEmoji, actUpper];
                 subtitle = dText;
             } else {
-                // Clean 1-line bold header like photo 2: "⬅️ RẼ TRÁI 200 m"
                 title = [NSString stringWithFormat:@"%@ %@ %@", maneuver.bandEmoji, actUpper, dText];
             }
-            [bodyLines addObject:MNBlockWhiteArrow(maneuver.bandEmoji, useSq)];
+            [bodyLines addObject:MNBlockWhiteArrow(maneuver.bandEmoji, useSq, leftWrist)];
             if (cfg.showStreetName && street.length > 0) {
                 [bodyLines addObject:street];
             }
@@ -393,7 +503,7 @@ void MNParseManeuverText(NSString *instruction, BOOL isLast, NSString **outEmoji
             title = urgent
                 ? [NSString stringWithFormat:@"%@%@ %@ • %@", maneuver.bandEmoji, maneuver.bandEmoji, dUpper, maneuver.shortAction.uppercaseString]
                 : [NSString stringWithFormat:@"%@ %@ • %@", maneuver.bandEmoji, dUpper, maneuver.shortAction];
-            [bodyLines addObject:MNGiant3LineArrow(maneuver.bandEmoji)];
+            [bodyLines addObject:MNGiant3LineArrow(maneuver.bandEmoji, leftWrist)];
             if (cfg.showStreetName && street.length > 0) {
                 [bodyLines addObject:street];
             }
@@ -433,12 +543,10 @@ void MNParseManeuverText(NSString *instruction, BOOL isLast, NSString **outEmoji
         }
     }
 
-    // Optional Next Turn hint when 2 turns are close (< 150m)
-    if (cfg.watchStyle != MNWatchStyleTwoSteps && cfg.showNextTurnWhenClose && nextTurn && distBetween > 0 && distBetween <= 150.0) {
+    if (cfg.watchStyle != MNWatchStyleTwoSteps && cfg.showNextTurnWhenClose && nextTurn && !nextTurn.isArrival && distBetween > 0 && distBetween <= 150.0) {
         [bodyLines addObject:[NSString stringWithFormat:@"Sau đó (%@): %@ %@", MNFormatDistance(distBetween), nextTurn.bandEmoji, nextTurn.shortAction]];
     }
 
-    // Optional ETA & Speed footer line
     NSMutableArray<NSString *> *footerParts = [NSMutableArray array];
     if (cfg.showETA && !urgent && summary.length > 0) {
         [footerParts addObject:summary];
@@ -531,7 +639,7 @@ void MNParseManeuverText(NSString *instruction, BOOL isLast, NSString **outEmoji
     NSString *title = nil, *subtitle = nil, *body = nil;
     [self buildCardForManeuver:sample
                       nextTurn:nxt
-                distToNextTurn:200.0
+                distToNextTurn:100.0
                distBetweenNext:120.0
                  remainSummary:@"Còn 1.8 km • 5 phút"
                       speedKmh:35
@@ -577,7 +685,7 @@ void MNParseManeuverText(NSString *instruction, BOOL isLast, NSString **outEmoji
     [[AVAudioSession sharedInstance] setActive:NO withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation error:nil];
 }
 
-- (void)speechSynthesizer:(AVSpeechSynthesizer *)synthesizer didFinishSpeechUtterance:(AVSpeechUtterance *)utterance {
+- (void)speechSynthesizer:(AVSpeechSynthesizer *)synthesizer didFinishSpeechUtterance:(AVSpeechSyntterance *)utterance {
     [[AVAudioSession sharedInstance] setActive:NO withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation error:nil];
 }
 

@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   build-ios-ipa:
-    name: Build Native ARM64 SEAFNavi IPA v2.1.0 (Ubuntu 24.04 + Apple iPhoneOS 16.5 SDK)
+    name: Build Native ARM64 SEAFNavi IPA v2.2.0 (Ubuntu 24.04 + Apple iPhoneOS 16.5 SDK)
     runs-on: ubuntu-24.04
 
     steps:
@@ -24,17 +24,17 @@ jobs:
           export THEOS=$HOME/theos
           CI=1 bash -c "$(curl -fsSL https://raw.githubusercontent.com/theos/theos/master/bin/install-theos)"
 
-      - name: Compile Native ARM64 SEAFNavi v2.1.0 & Google Maps Share Extension
+      - name: Compile Native ARM64 SEAFNavi v2.2.0 & Google Maps Share Extension
         run: |
           export THEOS=$HOME/theos
           BIN=$THEOS/toolchain/linux/iphone/bin
           SDK=$(ls -d $THEOS/sdks/iPhoneOS*.sdk | sort -V | tail -n 1)
           echo "Using iOS SDK: $SDK"
 
-          rm -rf Payload SEAFNavi-iOS.ipa
+          rm -rf Payload SEAFNavi-v2.2.0.ipa
           mkdir -p Payload/SEAFNavi.app/PlugIns/SEAFNaviShareExtension.appex
 
-          # 1. Compile Main App v2.1.0 (SEAFNavi ARM64 Mach-O)
+          # 1. Compile Main App v2.2.0 (SEAFNavi ARM64 Mach-O)
           $BIN/clang \
             -target arm64-apple-ios16.0 \
             -isysroot "$SDK" \
@@ -119,8 +119,8 @@ jobs:
               "EXECUTABLE_NAME": "SEAFNavi",
               "PRODUCT_BUNDLE_IDENTIFIER": "com.seaf.seafnavi",
               "PRODUCT_NAME": "SEAFNavi",
-              "MARKETING_VERSION": "2.1.0",
-              "CURRENT_PROJECT_VERSION": "3",
+              "MARKETING_VERSION": "2.2.0",
+              "CURRENT_PROJECT_VERSION": "4",
           })
           main_pl.pop("UIApplicationSceneManifest", None)
           main_pl["MinimumOSVersion"] = "16.0"
@@ -146,8 +146,8 @@ jobs:
               "EXECUTABLE_NAME": "SEAFNaviShareExtension",
               "PRODUCT_BUNDLE_IDENTIFIER": "com.seaf.seafnavi.ShareExtension",
               "PRODUCT_NAME": "SEAFNaviShareExtension",
-              "MARKETING_VERSION": "2.1.0",
-              "CURRENT_PROJECT_VERSION": "3",
+              "MARKETING_VERSION": "2.2.0",
+              "CURRENT_PROJECT_VERSION": "4",
           })
           ext_pl["NSExtension"]["NSExtensionPrincipalClass"] = "ShareViewController"
           ext_pl["MinimumOSVersion"] = "16.0"
@@ -164,16 +164,16 @@ jobs:
               plistlib.dump(ext_pl, f)
           PYEOF
 
-      - name: Package SEAFNavi-iOS.ipa & Publish GitHub Release v2.1.0
+      - name: Package SEAFNavi-v2.2.0.ipa & Publish GitHub Release v2.2.0
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          zip -qry SEAFNavi-iOS.ipa Payload
-          ls -lh SEAFNavi-iOS.ipa
-          if gh release view v2.1.0 >/dev/null 2>&1; then
-            gh release upload v2.1.0 SEAFNavi-iOS.ipa --clobber
+          zip -qry SEAFNavi-v2.2.0.ipa Payload
+          ls -lh SEAFNavi-v2.2.0.ipa
+          if gh release view v2.2.0 >/dev/null 2>&1; then
+            gh release upload v2.2.0 SEAFNavi-v2.2.0.ipa --clobber
           else
-            gh release create v2.1.0 SEAFNavi-iOS.ipa \
-              --title "SEAFNavi iOS v2.1.0 (2D Map + Road-Snapped Marker + Block Arrows + Sim Speed)" \
-              --notes "Nang cap SEAFNavi v2.1.0: Doi ten app thanh SEAFNavi, ban do 2D phang (Sang/Toi), sua dau cham vi tri bam chat tuyen duong & xoay theo huong di (ca chay thu lan di that), bo che do di bo (chi con Xe may & O to), chon 4 toc do chay thu len Band (10/20/35/55 km/h + Tam dung), giao dien mui ten khoi trang sieu to mac dinh."
+            gh release create v2.2.0 SEAFNavi-v2.2.0.ipa \
+              --title "SEAFNavi iOS v2.2.0 (Fixed Routing Geometry + Left-Wrist Mode + Always-On / Battery Saver + Turn-Only Alerts)" \
+              --notes "Nang cap SEAFNavi v2.2.0: Sua triet de loi nhay nhip truoc nga re & doi chieu goc hinh hoc Polyline (khong bao gio nham trai/phai), sua OSRM xe may khong con loi 400, chi thong bao khi sap den diem re, them che do Deo dong ho tay trai xoay mui ten 90 do, them che do Man hinh luon bat & Tiet kiem pin."
           fi
