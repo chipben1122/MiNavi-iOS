@@ -3,6 +3,8 @@
 #import <CoreLocation/CoreLocation.h>
 #import "MNSettings.h"
 
+CLLocationDirection MNBearingDegrees(CLLocationCoordinate2D fromCoord, CLLocationCoordinate2D toCoord);
+
 @interface MNResolvedShare : NSObject
 @property (nonatomic, copy) NSString *destinationName;
 @property (nonatomic, assign) CLLocationCoordinate2D destinationCoord;
@@ -22,12 +24,19 @@
 @property (nonatomic, copy) NSString *engineName;
 @property (nonatomic, assign) BOOL hasHighwayWarning;
 
-/// Exact road-following projection onto route polyline (never straight-line crow-flies!)
+/// Exact road-following projection onto route polyline with Snap-to-Road coordinate & road bearing!
 - (void)projectLocation:(CLLocation *)location
          nearVertexHint:(NSInteger)hintVertex
       outProgressMeters:(CLLocationDistance *)outProgress
       outOffRouteMeters:(CLLocationDistance *)outOffRoute
-          outBestVertex:(NSInteger *)outBestVertex;
+          outBestVertex:(NSInteger *)outBestVertex
+        outSnappedCoord:(CLLocationCoordinate2D *)outSnappedCoord
+         outRoadBearing:(CLLocationDirection *)outRoadBearing;
+
+/// Exact interpolated coordinate & bearing at a given distance (meters) along the route (for smooth Simulation!)
+- (BOOL)coordinateAtDistanceMeters:(CLLocationDistance)meters
+                          outCoord:(CLLocationCoordinate2D *)outCoord
+                        outBearing:(CLLocationDirection *)outBearing;
 @end
 
 @interface MNRoutingService : NSObject

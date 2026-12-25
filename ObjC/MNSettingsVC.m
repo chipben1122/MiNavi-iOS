@@ -2,6 +2,7 @@
 
 @interface MNSettingsViewController ()
 @property (nonatomic, strong) UILabel *previewTitleLbl;
+@property (nonatomic, strong) UILabel *previewSubLbl;
 @property (nonatomic, strong) UILabel *previewBodyLbl;
 @end
 
@@ -17,7 +18,7 @@
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @"Cài đặt hiển thị & Đồng hồ";
+    self.title = @"Cài đặt SEAFNavi";
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Xong"
                                                                               style:UIBarButtonItemStyleDone
                                                                              target:self
@@ -33,19 +34,19 @@
 }
 
 - (void)setupLiveWatchPreviewHeader {
-    UIView *hdr = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 212)];
+    UIView *hdr = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 250)];
 
     UIView *watchBox = [[UIView alloc] init];
     watchBox.translatesAutoresizingMaskIntoConstraints = NO;
-    watchBox.backgroundColor = [UIColor colorWithRed:0.04 green:0.05 blue:0.07 alpha:1.0];
-    watchBox.layer.cornerRadius = 22;
+    watchBox.backgroundColor = [UIColor colorWithRed:0.02 green:0.02 blue:0.03 alpha:1.0];
+    watchBox.layer.cornerRadius = 24;
     watchBox.layer.borderWidth = 2.0;
     watchBox.layer.borderColor = [UIColor colorWithWhite:0.25 alpha:1.0].CGColor;
     [hdr addSubview:watchBox];
 
     UILabel *badge = [[UILabel alloc] init];
     badge.translatesAutoresizingMaskIntoConstraints = NO;
-    badge.text = @"⌚ XEM TRƯỚC TRÊN MẶT ĐỒNG HỒ";
+    badge.text = @"⌚ XEM TRƯỚC TRÊN MẶT ĐỒNG HỒ • SEAFNavi";
     badge.font = [UIFont systemFontOfSize:10 weight:UIFontWeightBold];
     badge.textColor = [UIColor colorWithRed:0.45 green:0.90 blue:0.60 alpha:1.0];
     [watchBox addSubview:badge];
@@ -53,15 +54,22 @@
     self.previewTitleLbl = [[UILabel alloc] init];
     self.previewTitleLbl.translatesAutoresizingMaskIntoConstraints = NO;
     self.previewTitleLbl.font = [UIFont systemFontOfSize:15 weight:UIFontWeightHeavy];
-    self.previewTitleLbl.textColor = [UIColor colorWithRed:1.0 green:0.84 blue:0.30 alpha:1.0];
-    self.previewTitleLbl.numberOfLines = 2;
+    self.previewTitleLbl.textColor = [UIColor whiteColor];
+    self.previewTitleLbl.numberOfLines = 1;
     [watchBox addSubview:self.previewTitleLbl];
+
+    self.previewSubLbl = [[UILabel alloc] init];
+    self.previewSubLbl.translatesAutoresizingMaskIntoConstraints = NO;
+    self.previewSubLbl.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
+    self.previewSubLbl.textColor = [UIColor colorWithRed:0.75 green:0.82 blue:0.90 alpha:1.0];
+    self.previewSubLbl.numberOfLines = 1;
+    [watchBox addSubview:self.previewSubLbl];
 
     self.previewBodyLbl = [[UILabel alloc] init];
     self.previewBodyLbl.translatesAutoresizingMaskIntoConstraints = NO;
-    self.previewBodyLbl.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+    self.previewBodyLbl.font = [UIFont monospacedSystemFontOfSize:15 weight:UIFontWeightBold];
     self.previewBodyLbl.textColor = [UIColor whiteColor];
-    self.previewBodyLbl.numberOfLines = 6;
+    self.previewBodyLbl.numberOfLines = 7;
     [watchBox addSubview:self.previewBodyLbl];
 
     UIButton *testBtn = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -78,7 +86,7 @@
         [watchBox.topAnchor constraintEqualToAnchor:hdr.topAnchor constant:12],
         [watchBox.leadingAnchor constraintEqualToAnchor:hdr.leadingAnchor constant:20],
         [watchBox.trailingAnchor constraintEqualToAnchor:hdr.trailingAnchor constant:-20],
-        [watchBox.heightAnchor constraintEqualToConstant:138],
+        [watchBox.heightAnchor constraintEqualToConstant:176],
 
         [badge.topAnchor constraintEqualToAnchor:watchBox.topAnchor constant:10],
         [badge.leadingAnchor constraintEqualToAnchor:watchBox.leadingAnchor constant:14],
@@ -87,7 +95,11 @@
         [self.previewTitleLbl.leadingAnchor constraintEqualToAnchor:watchBox.leadingAnchor constant:14],
         [self.previewTitleLbl.trailingAnchor constraintEqualToAnchor:watchBox.trailingAnchor constant:-14],
 
-        [self.previewBodyLbl.topAnchor constraintEqualToAnchor:self.previewTitleLbl.bottomAnchor constant:4],
+        [self.previewSubLbl.topAnchor constraintEqualToAnchor:self.previewTitleLbl.bottomAnchor constant:1],
+        [self.previewSubLbl.leadingAnchor constraintEqualToAnchor:watchBox.leadingAnchor constant:14],
+        [self.previewSubLbl.trailingAnchor constraintEqualToAnchor:watchBox.trailingAnchor constant:-14],
+
+        [self.previewBodyLbl.topAnchor constraintEqualToAnchor:self.previewSubLbl.bottomAnchor constant:4],
         [self.previewBodyLbl.leadingAnchor constraintEqualToAnchor:watchBox.leadingAnchor constant:14],
         [self.previewBodyLbl.trailingAnchor constraintEqualToAnchor:watchBox.trailingAnchor constant:-14],
 
@@ -104,25 +116,28 @@
     MNManeuver *sample = [[MNManeuver alloc] init];
     sample.bandEmoji = @"⬅️";
     sample.shortAction = @"Rẽ trái";
-    sample.streetName = @"Đường Lê Lợi";
-    sample.instruction = @"Rẽ trái vào Đường Lê Lợi";
+    sample.streetName = @"Đường Nguyễn Huệ";
+    sample.instruction = @"Rẽ trái vào Đường Nguyễn Huệ";
 
     MNManeuver *nxt = [[MNManeuver alloc] init];
     nxt.bandEmoji = @"➡️";
     nxt.shortAction = @"Rẽ phải";
-    nxt.streetName = @"Đường Pasteur";
+    nxt.streetName = @"Đường Lê Lợi";
 
-    NSString *t = nil, *b = nil;
+    NSString *t = nil, *sub = nil, *b = nil;
     [[MNNotificationManager shared] buildCardForManeuver:sample
                                                 nextTurn:nxt
-                                          distToNextTurn:100.0
-                                         distBetweenNext:110.0
+                                          distToNextTurn:200.0
+                                         distBetweenNext:120.0
                                            remainSummary:@"Còn 1.8 km • 5 phút"
                                                 speedKmh:35
                                                   urgent:NO
                                                 outTitle:&t
+                                             outSubtitle:&sub
                                                  outBody:&b];
     self.previewTitleLbl.text = t;
+    self.previewSubLbl.text = sub;
+    self.previewSubLbl.hidden = (sub.length == 0);
     self.previewBodyLbl.text = b;
 }
 
@@ -147,7 +162,7 @@
         case 0: return @"1. Kiểu giao diện hiển thị trên Đồng hồ";
         case 1: return @"2. Mốc khoảng cách báo trước ngã rẽ (chọn nhiều)";
         case 2: return @"3. Chi tiết nội dung thẻ Đồng hồ";
-        case 3: return @"4. Giao diện iPhone & Giọng đọc";
+        case 3: return @"4. Bản đồ 2D, Tốc độ thử & Giọng đọc";
         case 4: return @"5. Đồng bộ Google Maps & Kết nối Đồng hồ";
         default: return nil;
     }
@@ -155,7 +170,7 @@
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     switch (section) {
-        case 0: return 5;
+        case 0: return 6;
         case 1: return 6;
         case 2: return 7;
         case 3: return 6;
@@ -218,10 +233,14 @@
             cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         }
     } else if (ip.section == 3) {
-        if (ip.row < 3) {
-            MNPhoneHUDMode m = (MNPhoneHUDMode)ip.row;
-            cell.textLabel.text = [cfg phoneHUDTitle:m];
-            cell.accessoryType = (cfg.phoneHUDMode == m) ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+        if (ip.row < 2) {
+            MNMapTheme th = (MNMapTheme)ip.row;
+            cell.textLabel.text = [cfg mapThemeTitle:th];
+            cell.accessoryType = (cfg.mapTheme == th) ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+        } else if (ip.row == 2) {
+            cell.textLabel.text = @"Tốc độ chế độ Thử lên Band";
+            cell.detailTextLabel.text = [NSString stringWithFormat:@"Hiện tại: %@ (bấm đổi 10 / 20 / 35 / 55)", [cfg simSpeedLabel:cfg.simSpeedKmh]];
+            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         } else if (ip.row == 3) {
             cell.selectionStyle = UITableViewCellSelectionStyleNone;
             cell.textLabel.text = @"Bật giọng đọc tiếng Việt (vi-VN)";
@@ -292,9 +311,14 @@
         cfg.cooldownSeconds = next;
         [tableView reloadRowsAtIndexPaths:@[ip] withRowAnimation:UITableViewRowAnimationNone];
     } else if (ip.section == 3) {
-        if (ip.row < 3) {
-            cfg.phoneHUDMode = (MNPhoneHUDMode)ip.row;
+        if (ip.row < 2) {
+            cfg.mapTheme = (MNMapTheme)ip.row;
             [tableView reloadSections:[NSIndexSet indexSetWithIndex:3] withRowAnimation:UITableViewRowAnimationNone];
+        } else if (ip.row == 2) {
+            NSInteger cur = cfg.simSpeedKmh;
+            NSInteger next = (cur == 10) ? 20 : (cur == 20 ? 35 : (cur == 35 ? 55 : 10));
+            cfg.simSpeedKmh = next;
+            [tableView reloadRowsAtIndexPaths:@[ip] withRowAnimation:UITableViewRowAnimationNone];
         } else if (ip.row == 4) {
             cfg.voiceSpeedLevel = (cfg.voiceSpeedLevel + 1) % 3;
             [tableView reloadRowsAtIndexPaths:@[ip] withRowAnimation:UITableViewRowAnimationNone];
@@ -325,8 +349,8 @@
             NSString *guide =
                 @"• Với Xiaomi Mi Band 9: Mở Mi Fitness → Thiết bị → Thông báo ứng dụng → BẬT mục 'Khác (Other)'.\n\n"
                 @"• Với Huawei Band 11: Mở HUAWEI Health → Thiết bị → Thông báo → BẬT mục 'Khác (Other)'.\n\n"
-                @"• Chia sẻ từ Google Maps: Trong Google Maps bấm 'Chia sẻ chỉ đường' → chọn biểu tượng 'MiNavi Chỉ đường'!";
-            UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"Hướng dẫn kết nối" message:guide preferredStyle:UIAlertControllerStyleAlert];
+                @"• Chia sẻ từ Google Maps: Trong Google Maps bấm 'Chia sẻ chỉ đường' → chọn biểu tượng 'Mở bằng SEAFNavi'!";
+            UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"Hướng dẫn kết nối SEAFNavi" message:guide preferredStyle:UIAlertControllerStyleAlert];
             [ac addAction:[UIAlertAction actionWithTitle:@"Đã hiểu" style:UIAlertActionStyleDefault handler:nil]];
             [self presentViewController:ac animated:YES completion:nil];
         } else if (ip.row == 5) {

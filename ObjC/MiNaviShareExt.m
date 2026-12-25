@@ -88,7 +88,7 @@
 
 - (void)openHostAppWithPayload:(NSString *)payload {
     NSURLComponents *comps = [[NSURLComponents alloc] init];
-    comps.scheme = @"minavi";
+    comps.scheme = @"seafnavi";
     comps.host = @"share";
     comps.queryItems = @[
         [NSURLQueryItem queryItemWithName:@"payload" value:payload],

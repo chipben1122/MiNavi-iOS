@@ -5,22 +5,21 @@
 
 typedef NS_ENUM(NSInteger, MNTransportMode) {
     MNTransportMotorbike = 0,
-    MNTransportCar = 1,
-    MNTransportWalking = 2
+    MNTransportCar = 1
 };
 
 typedef NS_ENUM(NSInteger, MNWatchStyle) {
-    MNWatchStyleGiant3Line = 0,    // Mũi tên vector khổng lồ 3 dòng (GB2312)
-    MNWatchStyleDoubleBold = 1,    // Mũi tên kép + chữ lớn 2 dòng
-    MNWatchStyleTripleEmoji = 2,   // Cụm 3 mũi tên màu ⬅️⬅️⬅️
-    MNWatchStyleTwoSteps = 3,      // Hiển thị luôn 2 khúc cua liên tiếp
-    MNWatchStyleMinimal = 4        // Siêu tối giản (chỉ mũi tên + mét + tên đường)
+    MNWatchStyleBlockWhite = 0,    // Khối Trắng Siêu To (█ ◢ ◣ ◤ ◥ - chuẩn Huawei Band)
+    MNWatchStyleBlockSquare = 1,   // Khối Trắng Ô Vuông (■ ◢ ◣ ◤ ◥ - chuẩn GB2312 Mi Band)
+    MNWatchStyleGiant3Line = 2,    // Mũi tên nét vẽ 3 dòng (◀━━━━)
+    MNWatchStyleDoubleBold = 3,    // Mũi tên kép + chữ lớn 2 dòng
+    MNWatchStyleTwoSteps = 4,      // Hiển thị luôn 2 khúc cua liên tiếp
+    MNWatchStyleMinimal = 5        // Siêu tối giản (chỉ mũi tên + mét + tên đường)
 };
 
-typedef NS_ENUM(NSInteger, MNPhoneHUDMode) {
-    MNPhoneHUDMapAuto = 0,         // Bản đồ 3D (Tự động Sáng/Tối)
-    MNPhoneHUDMapDark = 1,         // Bản đồ 3D (Nền tối chống chói)
-    MNPhoneHUDSimpleBigText = 2    // Giao diện Chữ Siêu To (Simple HUD)
+typedef NS_ENUM(NSInteger, MNMapTheme) {
+    MNMapThemeLight = 0,           // Bản đồ 2D Sáng
+    MNMapThemeDark = 1             // Bản đồ 2D Tối
 };
 
 typedef NS_ENUM(NSInteger, MNRoutingSource) {
@@ -46,7 +45,8 @@ typedef NS_ENUM(NSInteger, MNRoutingSource) {
 + (instancetype)shared;
 
 @property (nonatomic, assign) MNWatchStyle watchStyle;
-@property (nonatomic, assign) MNPhoneHUDMode phoneHUDMode;
+@property (nonatomic, assign) MNMapTheme mapTheme;
+@property (nonatomic, assign) NSInteger simSpeedKmh;          // 10, 20 (default), 35, 55
 @property (nonatomic, assign) MNRoutingSource routingSource;
 @property (nonatomic, copy) NSString *googleAPIKey;
 
@@ -75,13 +75,15 @@ typedef NS_ENUM(NSInteger, MNRoutingSource) {
 /// Returns sorted descending array of enabled milestone distances, e.g. @[@300, @200, @100, @50]
 - (NSArray<NSNumber *> *)enabledAlertDistancesDescending;
 - (NSString *)watchStyleTitle:(MNWatchStyle)style;
-- (NSString *)phoneHUDTitle:(MNPhoneHUDMode)mode;
+- (NSString *)mapThemeTitle:(MNMapTheme)theme;
+- (NSString *)simSpeedLabel:(NSInteger)kmh;
 - (NSString *)routingSourceTitle:(MNRoutingSource)src;
 @end
 
 NSString *MNFormatDistance(CLLocationDistance meters);
 NSString *MNFormatETA(NSTimeInterval seconds);
 NSString *MNShortenStreet(NSString *street);
+NSString *MNBlockWhiteArrow(NSString *bandEmoji, BOOL useSquareBlock);
 NSString *MNGiant3LineArrow(NSString *bandEmoji);
 void MNParseManeuverText(NSString *instruction, BOOL isLast, NSString **outEmoji, NSString **outSymbol, NSString **outAction, BOOL *outArrive);
 
@@ -92,10 +94,11 @@ void MNParseManeuverText(NSString *instruction, BOOL isLast, NSString **outEmoji
                     nextTurn:(MNManeuver *)nextTurn
               distToNextTurn:(CLLocationDistance)distToTurn
              distBetweenNext:(CLLocationDistance)distBetween
-                   remainSummary:(NSString *)summary
+               remainSummary:(NSString *)summary
                     speedKmh:(NSInteger)speedKmh
                       urgent:(BOOL)urgent
                     outTitle:(NSString **)outTitle
+                 outSubtitle:(NSString **)outSubtitle
                      outBody:(NSString **)outBody;
 - (void)pushManeuver:(MNManeuver *)maneuver
             nextTurn:(MNManeuver *)nextTurn
@@ -105,7 +108,7 @@ void MNParseManeuverText(NSString *instruction, BOOL isLast, NSString **outEmoji
             speedKmh:(NSInteger)speedKmh
               urgent:(BOOL)urgent
                force:(BOOL)force;
-- (void)pushRawTitle:(NSString *)title body:(NSString *)body delay:(NSTimeInterval)delay;
+- (void)pushRawTitle:(NSString *)title subtitle:(NSString *)subtitle body:(NSString *)body delay:(NSTimeInterval)delay;
 - (void)sendLiveTestWithCurrentSettings;
 - (void)clearAlerts;
 - (void)speak:(NSString *)text;

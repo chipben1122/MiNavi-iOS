@@ -1,10 +1,22 @@
 #import "MNRouting.h"
+#import <math.h>
+
+CLLocationDirection MNBearingDegrees(CLLocationCoordinate2D fromCoord, CLLocationCoordinate2D toCoord) {
+    double lat1 = fromCoord.latitude * M_PI / 180.0;
+    double lat2 = toCoord.latitude * M_PI / 180.0;
+    double dLng = (toCoord.longitude - fromCoord.longitude) * M_PI / 180.0;
+    double y = sin(dLng) * cos(lat2);
+    double x = cos(lat1) * sin(lat2) - sin(lat1) * cos(lat2) * cos(dLng);
+    double rad = atan2(y, x);
+    double deg = fmod(rad * 180.0 / M_PI + 360.0, 360.0);
+    return deg;
+}
 
 @implementation MNResolvedShare
 @end
 
 // ============================================================================
-// MNCalculatedRoute: Exact Polyline Cumulative Distance & Projection
+// MNCalculatedRoute: Exact Polyline Cumulative Distance, Snap-to-Road & Bearing
 // ============================================================================
 @implementation MNCalculatedRoute
 
@@ -12,18 +24,24 @@
          nearVertexHint:(NSInteger)hintVertex
       outProgressMeters:(CLLocationDistance *)outProgress
       outOffRouteMeters:(CLLocationDistance *)outOffRoute
-          outBestVertex:(NSInteger *)outBestVertex {
+          outBestVertex:(NSInteger *)outBestVertex
+        outSnappedCoord:(CLLocationCoordinate2D *)outSnappedCoord
+         outRoadBearing:(CLLocationDirection *)outRoadBearing {
     NSInteger n = (NSInteger)self.allCoords.count;
     if (n == 0 || !location) {
         if (outProgress) *outProgress = 0;
         if (outOffRoute) *outOffRoute = 0;
         if (outBestVertex) *outBestVertex = 0;
+        if (outSnappedCoord && location) *outSnappedCoord = location.coordinate;
+        if (outRoadBearing) *outRoadBearing = 0;
         return;
     }
     if (n == 1) {
         if (outProgress) *outProgress = 0;
         if (outOffRoute) *outOffRoute = [location distanceFromLocation:self.allCoords[0]];
         if (outBestVertex) *outBestVertex = 0;
+        if (outSnappedCoord) *outSnappedCoord = self.allCoords[0].coordinate;
+        if (outRoadBearing) *outRoadBearing = 0;
         return;
     }
 
@@ -31,6 +49,8 @@
     __block double bestOff = DBL_MAX;
     __block double bestProg = 0;
     __block NSInteger bestIdx = 0;
+    __block CLLocationCoordinate2D bestSnap = self.allCoords[0].coordinate;
+    __block CLLocationDirection bestBearing = 0;
 
     // First scan a focused window around hintVertex (prevents jumping across overlapping loops/U-turns!)
     NSInteger winStart = MAX(0, hintVertex - 12);
@@ -54,13 +74,18 @@
                 if (t < 0.0) t = 0.0;
                 if (t > 1.0) t = 1.0;
             }
-            CLLocation *proj = [[CLLocation alloc] initWithLatitude:(ay + t * dy) longitude:(ax + t * dx)];
+            CLLocationCoordinate2D snapC = CLLocationCoordinate2DMake(ay + t * dy, ax + t * dx);
+            CLLocation *proj = [[CLLocation alloc] initWithLatitude:snapC.latitude longitude:snapC.longitude];
             double off = [location distanceFromLocation:proj];
             if (off < bestOff) {
                 bestOff = off;
                 bestIdx = i;
+                bestSnap = snapC;
                 double segLen = [self.cumDistances[i + 1] doubleValue] - [self.cumDistances[i] doubleValue];
                 bestProg = [self.cumDistances[i] doubleValue] + t * segLen;
+                if (lenSq > 1e-12) {
+                    bestBearing = MNBearingDegrees(locA.coordinate, locB.coordinate);
+                }
             }
         }
     };
@@ -74,6 +99,41 @@
     if (outProgress) *outProgress = bestProg;
     if (outOffRoute) *outOffRoute = bestOff;
     if (outBestVertex) *outBestVertex = bestIdx;
+    if (outSnappedCoord) *outSnappedCoord = bestSnap;
+    if (outRoadBearing) *outRoadBearing = bestBearing;
+}
+
+- (BOOL)coordinateAtDistanceMeters:(CLLocationDistance)meters
+                          outCoord:(CLLocationCoordinate2D *)outCoord
+                        outBearing:(CLLocationDirection *)outBearing {
+    NSInteger n = (NSInteger)self.allCoords.count;
+    if (n < 2 || self.cumDistances.count != (NSUInteger)n) return NO;
+    double target = MAX(0.0, MIN(meters, self.totalDistance));
+
+    for (NSInteger i = 0; i < n - 1; i++) {
+        double d0 = [self.cumDistances[i] doubleValue];
+        double d1 = [self.cumDistances[i + 1] doubleValue];
+        if (target <= d1 || i == n - 2) {
+            double segLen = MAX(0.0001, d1 - d0);
+            double t = MAX(0.0, MIN(1.0, (target - d0) / segLen));
+            CLLocationCoordinate2D a = self.allCoords[i].coordinate;
+            CLLocationCoordinate2D b = self.allCoords[i + 1].coordinate;
+            if (outCoord) {
+                *outCoord = CLLocationCoordinate2DMake(a.latitude + (b.latitude - a.latitude) * t,
+                                                       a.longitude + (b.longitude - a.longitude) * t);
+            }
+            if (outBearing) {
+                // Find next non-tiny segment if a and b are identical
+                NSInteger look = i + 1;
+                while (look < n - 1 && [self.allCoords[i] distanceFromLocation:self.allCoords[look]] < 1.0) {
+                    look++;
+                }
+                *outBearing = MNBearingDegrees(a, self.allCoords[look].coordinate);
+            }
+            return YES;
+        }
+    }
+    return NO;
 }
 
 @end
@@ -272,7 +332,7 @@ static NSString *MNExtractStreetFromInstruction(NSString *instruction) {
     [[[MKLocalSearch alloc] initWithRequest:req] startWithCompletionHandler:^(MKLocalSearchResponse *resp, NSError *err) {
         MKMapItem *first = resp.mapItems.firstObject;
         if (!first) {
-            NSError *e = err ?: [NSError errorWithDomain:@"MiNavi" code:404 userInfo:@{NSLocalizedDescriptionKey: @"Không tìm thấy địa điểm này trên bản đồ."}];
+            NSError *e = err ?: [NSError errorWithDomain:@"SEAFNavi" code:404 userInfo:@{NSLocalizedDescriptionKey: @"Không tìm thấy địa điểm này trên bản đồ."}];
             completion(nil, e);
             return;
         }
@@ -294,8 +354,8 @@ static NSString *MNExtractStreetFromInstruction(NSString *instruction) {
     NSNumber *modeHint = nil;
     if ([low containsString:@"!3e9"] || [low containsString:@"travelmode=two-wheeler"] || [low containsString:@"travelmode=motorcycle"]) {
         modeHint = @(MNTransportMotorbike);
-    } else if ([low containsString:@"!3e2"] || [low containsString:@"travelmode=walking"] || [low containsString:@"dirflg=w"]) {
-        modeHint = @(MNTransportWalking);
+    } else if ([low containsString:@"!3e0"] || [low containsString:@"travelmode=driving"]) {
+        modeHint = @(MNTransportCar);
     }
 
     BOOL isDir = [low containsString:@"/maps/dir"] || [low containsString:@"daddr="] || [low containsString:@"destination="];
@@ -399,7 +459,7 @@ static NSString *MNExtractStreetFromInstruction(NSString *instruction) {
     if (fallbackTitle.length > 0) {
         [self searchPlace:fallbackTitle nearCenter:center hasCenter:hasCenter modeNumber:modeHint waypoints:@[] overrideTitle:fallbackTitle completion:completion];
     } else {
-        NSError *e = [NSError errorWithDomain:@"MiNavi" code:400 userInfo:@{NSLocalizedDescriptionKey: @"Không đọc được toạ độ từ đường link chia sẻ."}];
+        NSError *e = [NSError errorWithDomain:@"SEAFNavi" code:400 userInfo:@{NSLocalizedDescriptionKey: @"Không đọc được toạ độ từ đường link chia sẻ."}];
         completion(nil, e);
     }
 }
@@ -410,7 +470,7 @@ static NSString *MNExtractStreetFromInstruction(NSString *instruction) {
                completion:(void (^)(MNResolvedShare *, NSError *))completion {
     NSString *trimmed = [rawText stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (trimmed.length == 0) {
-        NSError *e = [NSError errorWithDomain:@"MiNavi" code:400 userInfo:@{NSLocalizedDescriptionKey: @"Nội dung tìm kiếm trống."}];
+        NSError *e = [NSError errorWithDomain:@"SEAFNavi" code:400 userInfo:@{NSLocalizedDescriptionKey: @"Nội dung tìm kiếm trống."}];
         completion(nil, e);
         return;
     }
@@ -511,7 +571,7 @@ static NSString *MNExtractStreetFromInstruction(NSString *instruction) {
     [req setValue:apiKey forHTTPHeaderField:@"X-Goog-Api-Key"];
     [req setValue:@"routes.duration,routes.distanceMeters,routes.polyline.encodedPolyline,routes.legs.steps.navigationInstruction,routes.legs.steps.startLocation,routes.legs.steps.distanceMeters" forHTTPHeaderField:@"X-Goog-FieldMask"];
 
-    NSString *travelMode = (transport == MNTransportMotorbike) ? @"TWO_WHEELER" : (transport == MNTransportWalking ? @"WALK" : @"DRIVE");
+    NSString *travelMode = (transport == MNTransportMotorbike) ? @"TWO_WHEELER" : @"DRIVE";
     NSMutableDictionary *body = [@{
         @"origin": @{@"location": @{@"latLng": @{@"latitude": @(origin.latitude), @"longitude": @(origin.longitude)}}},
         @"destination": @{@"location": @{@"latLng": @{@"latitude": @(destination.latitude), @"longitude": @(destination.longitude)}}},
@@ -541,14 +601,14 @@ static NSString *MNExtractStreetFromInstruction(NSString *instruction) {
         NSDictionary *json = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
         NSArray *routes = json[@"routes"];
         if (![routes isKindOfClass:[NSArray class]] || routes.count == 0) {
-            dispatch_async(dispatch_get_main_queue(), ^{ completion(nil, [NSError errorWithDomain:@"MiNavi" code:500 userInfo:nil]); });
+            dispatch_async(dispatch_get_main_queue(), ^{ completion(nil, [NSError errorWithDomain:@"SEAFNavi" code:500 userInfo:nil]); });
             return;
         }
         NSDictionary *r0 = routes[0];
         NSString *encPoly = [r0[@"polyline"][@"encodedPolyline"] isKindOfClass:[NSString class]] ? r0[@"polyline"][@"encodedPolyline"] : @"";
         NSArray<CLLocation *> *coords = MNDecodeEncodedPolyline(encPoly, 1e5);
         if (coords.count < 2) {
-            dispatch_async(dispatch_get_main_queue(), ^{ completion(nil, [NSError errorWithDomain:@"MiNavi" code:500 userInfo:nil]); });
+            dispatch_async(dispatch_get_main_queue(), ^{ completion(nil, [NSError errorWithDomain:@"SEAFNavi" code:500 userInfo:nil]); });
             return;
         }
         NSArray<NSNumber *> *cum = MNBuildCumDistances(coords);
@@ -670,7 +730,7 @@ static NSString *MNExtractStreetFromInstruction(NSString *instruction) {
                     waypoints:(NSArray<CLLocation *> *)waypoints
                     transport:(MNTransportMode)transport
                    completion:(void (^)(MNCalculatedRoute *, NSError *))completion {
-    NSString *profile = (transport == MNTransportWalking) ? @"foot" : @"driving";
+    NSString *profile = @"driving";
     NSMutableArray<NSString *> *coordParts = [NSMutableArray array];
     [coordParts addObject:[NSString stringWithFormat:@"%.6f,%.6f", origin.longitude, origin.latitude]];
     for (CLLocation *wp in waypoints) {
@@ -685,7 +745,7 @@ static NSString *MNExtractStreetFromInstruction(NSString *instruction) {
     NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:urlStr]
                                                        cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
                                                    timeoutInterval:6.0];
-    [req setValue:@"MiNavi-iOS/2.0" forHTTPHeaderField:@"User-Agent"];
+    [req setValue:@"SEAFNavi-iOS/2.1" forHTTPHeaderField:@"User-Agent"];
 
     [[[NSURLSession sharedSession] dataTaskWithRequest:req completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
         if (err || data.length == 0) {
@@ -694,12 +754,12 @@ static NSString *MNExtractStreetFromInstruction(NSString *instruction) {
         }
         NSDictionary *json = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
         if (![[json[@"code"] description] isEqualToString:@"Ok"]) {
-            dispatch_async(dispatch_get_main_queue(), ^{ completion(nil, [NSError errorWithDomain:@"MiNavi" code:502 userInfo:nil]); });
+            dispatch_async(dispatch_get_main_queue(), ^{ completion(nil, [NSError errorWithDomain:@"SEAFNavi" code:502 userInfo:nil]); });
             return;
         }
         NSArray *routes = json[@"routes"];
         if (![routes isKindOfClass:[NSArray class]] || routes.count == 0) {
-            dispatch_async(dispatch_get_main_queue(), ^{ completion(nil, [NSError errorWithDomain:@"MiNavi" code:404 userInfo:nil]); });
+            dispatch_async(dispatch_get_main_queue(), ^{ completion(nil, [NSError errorWithDomain:@"SEAFNavi" code:404 userInfo:nil]); });
             return;
         }
 
@@ -707,7 +767,7 @@ static NSString *MNExtractStreetFromInstruction(NSString *instruction) {
         NSString *geom = [r0[@"geometry"] isKindOfClass:[NSString class]] ? r0[@"geometry"] : @"";
         NSArray<CLLocation *> *coords = MNDecodeEncodedPolyline(geom, 1e5);
         if (coords.count < 2) {
-            dispatch_async(dispatch_get_main_queue(), ^{ completion(nil, [NSError errorWithDomain:@"MiNavi" code:500 userInfo:nil]); });
+            dispatch_async(dispatch_get_main_queue(), ^{ completion(nil, [NSError errorWithDomain:@"SEAFNavi" code:500 userInfo:nil]); });
             return;
         }
         NSArray<NSNumber *> *cum = MNBuildCumDistances(coords);
@@ -808,21 +868,17 @@ static NSString *MNExtractStreetFromInstruction(NSString *instruction) {
     req.destination = [[MKMapItem alloc] initWithPlacemark:[[MKPlacemark alloc] initWithCoordinate:destination]];
     req.requestsAlternateRoutes = YES;
 
-    if (transport == MNTransportWalking) {
-        req.transportType = MKDirectionsTransportTypeWalking;
-    } else {
-        req.transportType = MKDirectionsTransportTypeAutomobile;
-        if (transport == MNTransportMotorbike) {
-            if (@available(iOS 16.0, *)) {
-                req.highwayPreference = MKDirectionsRoutePreferenceAvoid;
-                req.tollPreference = MKDirectionsRoutePreferenceAvoid;
-            }
+    req.transportType = MKDirectionsTransportTypeAutomobile;
+    if (transport == MNTransportMotorbike) {
+        if (@available(iOS 16.0, *)) {
+            req.highwayPreference = MKDirectionsRoutePreferenceAvoid;
+            req.tollPreference = MKDirectionsRoutePreferenceAvoid;
         }
     }
 
     [[[MKDirections alloc] initWithRequest:req] calculateDirectionsWithCompletionHandler:^(MKDirectionsResponse *resp, NSError *err) {
         if (resp.routes.count == 0) {
-            completion(nil, err ?: [NSError errorWithDomain:@"MiNavi" code:404 userInfo:@{NSLocalizedDescriptionKey: @"Không tìm thấy đường đi phù hợp."}]);
+            completion(nil, err ?: [NSError errorWithDomain:@"SEAFNavi" code:404 userInfo:@{NSLocalizedDescriptionKey: @"Không tìm thấy đường đi phù hợp."}]);
             return;
         }
 

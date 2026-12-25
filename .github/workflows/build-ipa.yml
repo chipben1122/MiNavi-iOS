@@ -1,4 +1,4 @@
-name: Build MiNavi iOS IPA
+name: Build SEAFNavi iOS IPA
 
 on:
   push:
@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   build-ios-ipa:
-    name: Build Native ARM64 iOS IPA v2.0.0 (Ubuntu 24.04 + Apple iPhoneOS 16.5 SDK)
+    name: Build Native ARM64 SEAFNavi IPA v2.1.0 (Ubuntu 24.04 + Apple iPhoneOS 16.5 SDK)
     runs-on: ubuntu-24.04
 
     steps:
@@ -24,17 +24,17 @@ jobs:
           export THEOS=$HOME/theos
           CI=1 bash -c "$(curl -fsSL https://raw.githubusercontent.com/theos/theos/master/bin/install-theos)"
 
-      - name: Compile Native ARM64 iOS App v2.0.0 & Google Maps Share Extension
+      - name: Compile Native ARM64 SEAFNavi v2.1.0 & Google Maps Share Extension
         run: |
           export THEOS=$HOME/theos
           BIN=$THEOS/toolchain/linux/iphone/bin
           SDK=$(ls -d $THEOS/sdks/iPhoneOS*.sdk | sort -V | tail -n 1)
           echo "Using iOS SDK: $SDK"
 
-          rm -rf Payload MiNavi-iOS.ipa
-          mkdir -p Payload/MiNavi.app/PlugIns/MiNaviShareExtension.appex
+          rm -rf Payload SEAFNavi-iOS.ipa
+          mkdir -p Payload/SEAFNavi.app/PlugIns/SEAFNaviShareExtension.appex
 
-          # 1. Compile Main App v2.0.0 (MiNavi ARM64 Mach-O)
+          # 1. Compile Main App v2.1.0 (SEAFNavi ARM64 Mach-O)
           $BIN/clang \
             -target arm64-apple-ios16.0 \
             -isysroot "$SDK" \
@@ -44,6 +44,7 @@ jobs:
             -Wl,-dead_strip \
             -framework Foundation \
             -framework UIKit \
+            -framework QuartzCore \
             -framework CoreGraphics \
             -framework MapKit \
             -framework CoreLocation \
@@ -53,9 +54,9 @@ jobs:
             ObjC/MNRouting.m \
             ObjC/MNSettingsVC.m \
             ObjC/MiNaviMain.m \
-            -o Payload/MiNavi.app/MiNavi
+            -o Payload/SEAFNavi.app/SEAFNavi
 
-          # 2. Compile Google Maps Share Extension (MiNaviShareExtension ARM64 Mach-O)
+          # 2. Compile Google Maps Share Extension (SEAFNaviShareExtension ARM64 Mach-O)
           $BIN/clang \
             -target arm64-apple-ios16.0 \
             -isysroot "$SDK" \
@@ -68,22 +69,22 @@ jobs:
             -framework UIKit \
             -framework UniformTypeIdentifiers \
             ObjC/MiNaviShareExt.m \
-            -o Payload/MiNavi.app/PlugIns/MiNaviShareExtension.appex/MiNaviShareExtension
+            -o Payload/SEAFNavi.app/PlugIns/SEAFNaviShareExtension.appex/SEAFNaviShareExtension
 
-          chmod +x Payload/MiNavi.app/MiNavi
-          chmod +x Payload/MiNavi.app/PlugIns/MiNaviShareExtension.appex/MiNaviShareExtension
+          chmod +x Payload/SEAFNavi.app/SEAFNavi
+          chmod +x Payload/SEAFNavi.app/PlugIns/SEAFNaviShareExtension.appex/SEAFNaviShareExtension
 
           # Ad-hoc pseudo-sign Mach-O binaries for Sideloadly / AltStore
           if [ -x "$BIN/ldid" ]; then
-            $BIN/ldid -S Payload/MiNavi.app/MiNavi
-            $BIN/ldid -S Payload/MiNavi.app/PlugIns/MiNaviShareExtension.appex/MiNaviShareExtension
+            $BIN/ldid -S Payload/SEAFNavi.app/SEAFNavi
+            $BIN/ldid -S Payload/SEAFNavi.app/PlugIns/SEAFNaviShareExtension.appex/SEAFNaviShareExtension
           elif command -v ldid >/dev/null 2>&1; then
-            ldid -S Payload/MiNavi.app/MiNavi
-            ldid -S Payload/MiNavi.app/PlugIns/MiNaviShareExtension.appex/MiNaviShareExtension
+            ldid -S Payload/SEAFNavi.app/SEAFNavi
+            ldid -S Payload/SEAFNavi.app/PlugIns/SEAFNaviShareExtension.appex/SEAFNaviShareExtension
           fi
 
-          file Payload/MiNavi.app/MiNavi
-          file Payload/MiNavi.app/PlugIns/MiNaviShareExtension.appex/MiNaviShareExtension
+          file Payload/SEAFNavi.app/SEAFNavi
+          file Payload/SEAFNavi.app/PlugIns/SEAFNaviShareExtension.appex/SEAFNaviShareExtension
 
       - name: Assemble Bundle Icons & Info.plist Metadata
         run: |
@@ -98,8 +99,8 @@ jobs:
               ("AppIcon60x60@3x.png", 180),
               ("AppIcon76x76@2x.png", 152),
           ]:
-              im.resize((px, px), Image.LANCZOS).save(os.path.join("Payload/MiNavi.app", name), "PNG")
-              im.resize((px, px), Image.LANCZOS).save(os.path.join("Payload/MiNavi.app/PlugIns/MiNaviShareExtension.appex", name), "PNG")
+              im.resize((px, px), Image.LANCZOS).save(os.path.join("Payload/SEAFNavi.app", name), "PNG")
+              im.resize((px, px), Image.LANCZOS).save(os.path.join("Payload/SEAFNavi.app/PlugIns/SEAFNaviShareExtension.appex", name), "PNG")
 
           def expand_vars(obj, mapping):
               if isinstance(obj, str):
@@ -115,11 +116,11 @@ jobs:
           with open("MiNavi/Info.plist", "rb") as f:
               main_pl = plistlib.load(f)
           main_pl = expand_vars(main_pl, {
-              "EXECUTABLE_NAME": "MiNavi",
-              "PRODUCT_BUNDLE_IDENTIFIER": "com.seaf.minavi",
-              "PRODUCT_NAME": "MiNavi",
-              "MARKETING_VERSION": "2.0.0",
-              "CURRENT_PROJECT_VERSION": "2",
+              "EXECUTABLE_NAME": "SEAFNavi",
+              "PRODUCT_BUNDLE_IDENTIFIER": "com.seaf.seafnavi",
+              "PRODUCT_NAME": "SEAFNavi",
+              "MARKETING_VERSION": "2.1.0",
+              "CURRENT_PROJECT_VERSION": "3",
           })
           main_pl.pop("UIApplicationSceneManifest", None)
           main_pl["MinimumOSVersion"] = "16.0"
@@ -133,20 +134,20 @@ jobs:
                   "CFBundleIconName": "AppIcon",
               }
           }
-          with open("Payload/MiNavi.app/Info.plist", "wb") as f:
+          with open("Payload/SEAFNavi.app/Info.plist", "wb") as f:
               plistlib.dump(main_pl, f)
 
-          with open("Payload/MiNavi.app/PkgInfo", "wb") as f:
+          with open("Payload/SEAFNavi.app/PkgInfo", "wb") as f:
               f.write(b"APPL????")
 
           with open("MiNaviShareExtension/Info.plist", "rb") as f:
               ext_pl = plistlib.load(f)
           ext_pl = expand_vars(ext_pl, {
-              "EXECUTABLE_NAME": "MiNaviShareExtension",
-              "PRODUCT_BUNDLE_IDENTIFIER": "com.seaf.minavi.ShareExtension",
-              "PRODUCT_NAME": "MiNaviShareExtension",
-              "MARKETING_VERSION": "2.0.0",
-              "CURRENT_PROJECT_VERSION": "2",
+              "EXECUTABLE_NAME": "SEAFNaviShareExtension",
+              "PRODUCT_BUNDLE_IDENTIFIER": "com.seaf.seafnavi.ShareExtension",
+              "PRODUCT_NAME": "SEAFNaviShareExtension",
+              "MARKETING_VERSION": "2.1.0",
+              "CURRENT_PROJECT_VERSION": "3",
           })
           ext_pl["NSExtension"]["NSExtensionPrincipalClass"] = "ShareViewController"
           ext_pl["MinimumOSVersion"] = "16.0"
@@ -159,20 +160,20 @@ jobs:
                   "CFBundleIconFiles": ["AppIcon60x60"],
               }
           }
-          with open("Payload/MiNavi.app/PlugIns/MiNaviShareExtension.appex/Info.plist", "wb") as f:
+          with open("Payload/SEAFNavi.app/PlugIns/SEAFNaviShareExtension.appex/Info.plist", "wb") as f:
               plistlib.dump(ext_pl, f)
           PYEOF
 
-      - name: Package MiNavi-iOS.ipa & Publish GitHub Release v2.0.0
+      - name: Package SEAFNavi-iOS.ipa & Publish GitHub Release v2.1.0
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          zip -qry MiNavi-iOS.ipa Payload
-          ls -lh MiNavi-iOS.ipa
-          if gh release view v2.0.0 >/dev/null 2>&1; then
-            gh release upload v2.0.0 MiNavi-iOS.ipa --clobber
+          zip -qry SEAFNavi-iOS.ipa Payload
+          ls -lh SEAFNavi-iOS.ipa
+          if gh release view v2.1.0 >/dev/null 2>&1; then
+            gh release upload v2.1.0 SEAFNavi-iOS.ipa --clobber
           else
-            gh release create v2.0.0 MiNavi-iOS.ipa \
-              --title "MiNavi iOS v2.0.0 (Google Sync + 5 Watch Styles + Custom Distance Alerts)" \
-              --notes "Nang cap v2.0.0: Sua dut diem lech nhip nga re & do khoang cach thuc doc Polyline, ho tro Google Routes TWO_WHEELER / OSRM / Apple Maps, 5 kieu hien thi dong ho, 3 che do man hinh iPhone, chon nhieu moc bao re (500m/300m/200m/100m/50m/30m)."
+            gh release create v2.1.0 SEAFNavi-iOS.ipa \
+              --title "SEAFNavi iOS v2.1.0 (2D Map + Road-Snapped Marker + Block Arrows + Sim Speed)" \
+              --notes "Nang cap SEAFNavi v2.1.0: Doi ten app thanh SEAFNavi, ban do 2D phang (Sang/Toi), sua dau cham vi tri bam chat tuyen duong & xoay theo huong di (ca chay thu lan di that), bo che do di bo (chi con Xe may & O to), chon 4 toc do chay thu len Band (10/20/35/55 km/h + Tam dung), giao dien mui ten khoi trang sieu to mac dinh."
           fi

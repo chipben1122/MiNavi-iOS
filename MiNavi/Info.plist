@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>vi</string>
 	<key>CFBundleDisplayName</key>
-	<string>MiNavi</string>
+	<string>SEAFNavi</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -29,9 +29,10 @@
 			<key>CFBundleTypeRole</key>
 			<string>Editor</string>
 			<key>CFBundleURLName</key>
-			<string>com.seaf.minavi.url</string>
+			<string>com.seaf.seafnavi.url</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
+				<string>seafnavi</string>
 				<string>minavi</string>
 			</array>
 		</dict>
@@ -41,11 +42,11 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-	<string>Cho phép Vị trí "Luôn luôn" để khi khoá màn hình bỏ iPhone vào túi, ứng dụng vẫn đẩy mũi tên rẽ và rung cảnh báo lên đồng hồ Xiaomi Mi Band 9.</string>
+	<string>Cho phép Vị trí "Luôn luôn" để khi khoá màn hình bỏ iPhone vào túi, SEAFNavi vẫn đẩy mũi tên rẽ và rung cảnh báo lên đồng hồ Mi Band / Huawei Band.</string>
 	<key>NSLocationAlwaysUsageDescription</key>
-	<string>Cho phép dẫn đường chạy nền và báo hướng rẽ lên đồng hồ Xiaomi Mi Band 9 khi tắt màn hình.</string>
+	<string>Cho phép SEAFNavi dẫn đường chạy nền và báo hướng rẽ lên đồng hồ khi tắt màn hình.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Ứng dụng cần vị trí hiện tại để hiển thị bản đồ và tính toán lộ trình chỉ đường an toàn.</string>
+	<string>SEAFNavi cần vị trí hiện tại để hiển thị bản đồ 2D và tính toán lộ trình chỉ đường chính xác.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
